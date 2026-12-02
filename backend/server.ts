@@ -61,6 +61,13 @@ const server = createServer(async (req, res) => {
       const ctx = roles ? requireAuth(store, req, roles) : ({ store } as ApiContext);
       const body = req.method === "GET" ? undefined : await readBody(req);
       const result = await route.handler(ctx, body, url.searchParams, ids);
+      // Raw binary responses (attachment downloads) bypass JSON.
+      if (result && typeof result === "object" && "__raw" in (result as any)) {
+        const { __raw, __headers } = result as any;
+        res.writeHead(200, __headers);
+        res.end(__raw);
+        return;
+      }
       sendJson(res, 200, result);
       return;
     }

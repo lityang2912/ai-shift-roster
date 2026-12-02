@@ -89,7 +89,7 @@ export interface Notification {
   /** For staff-targeted notifications: the staff the event is about. */
   staffId?: string;
   type:
-    | "leave_requested" | "leave_approved" | "leave_denied"
+    | "leave_requested" | "leave_approved" | "leave_denied" | "proof_added"
     | "replacement_requested" | "replacement_accepted" | "replacement_declined"
     | "roster_published" | "info";
   message: string;
