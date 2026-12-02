@@ -1,0 +1,252 @@
+// AI Assistant — chat interface over Yicheng's AI module (owner-only).
+// Workflow: owner instruction → AI interpretation → backend validation →
+// proposal preview → owner confirmation → apply. No undo (audit log retained).
+
+import { useRef, useState } from "react";
+import {
+  AlertTriangle, ArrowRight, Check, CircleHelp, Send, Sparkles, X,
+} from "lucide-react";
+import { api, type ChatProposal } from "../api";
+import { useAuth } from "../auth";
+import {
+  Badge, Button, Card, dayName, EmptyState, ErrorState, hhmm,
+  useAction, useEffectOnce, Input,
+} from "../ui";
+
+interface Turn {
+  role: "user" | "assistant";
+  content: string;
+  proposal?: ChatProposal;
+  suggestions?: { shopId: string; date: string; rankedStaffIds: string[] }[];
+  whatsappText?: string;
+}
+
+const EXAMPLES = [
+  "Remove Ali's Monday shift",
+  "Swap Siti's Saturday shift with Mei's Sunday shift",
+  "Ali is on sick leave tomorrow, find a replacement",
+  "Beri Siti cuti pada Jumaat",
+  "把Ali的早班换成晚班",
+];
+
+export function AiAssistantPage() {
+  const { user } = useAuth();
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [applyingId, setApplyingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [chatHealth, setChatHealth] = useState<{ ilmu: { configured: boolean; model: string } } | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const run = useAction();
+
+  useEffectOnce(() => {
+    api.chatHealth?.().then(setChatHealth).catch(() => {});
+  });
+
+  const scrollDown = () => setTimeout(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }), 50);
+
+  const send = async (text?: string) => {
+    const message = (text ?? input).trim();
+    if (!message || sending) return;
+    setInput("");
+    setSending(true);
+    setError("");
+    const history = turns.slice(-10).map((t) => ({ role: t.role, content: t.content }));
+    setTurns((prev) => [...prev, { role: "user", content: message }]);
+    scrollDown();
+    try {
+      const res = await api.chat(message, history);
+      setTurns((prev) => [...prev, { role: "assistant", content: res.reply, proposal: res.proposal, suggestions: res.suggestions, whatsappText: res.whatsappText }]);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "AI request failed";
+      setError(msg);
+      setTurns((prev) => [...prev, { role: "assistant", content: `⚠️ ${msg}` }]);
+    } finally {
+      setSending(false);
+      scrollDown();
+    }
+  };
+
+  const apply = async (p: ChatProposal) => {
+    setApplyingId(p.id);
+    const ok = await run(async () => {
+      await api.applyProposal(p.id);
+    }, "Proposal applied — draft roster updated");
+    setApplyingId(null);
+    if (ok) setTurns((prev) => prev.map((t) => (t.proposal?.id === p.id ? { ...t, proposal: { ...t.proposal!, status: "applied" } } : t)));
+  };
+
+  const reject = async (p: ChatProposal) => run(async () => {
+    await api.rejectProposal(p.id);
+  }, "Proposal rejected").then((ok) => {
+    if (ok) setTurns((prev) => prev.map((t) => (t.proposal?.id === p.id ? { ...t, proposal: { ...t.proposal!, status: "rejected" } } : t)));
+  });
+
+  if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
+
+  return (
+    <div className="flex h-[calc(100vh-6rem)] flex-col gap-3 lg:flex-row">
+      {/* Chat column */}
+      <Card className="flex min-h-0 flex-1 flex-col !p-0" title={<span className="flex items-center gap-2"><Sparkles size={14} className="text-navy-500" /> AI Assistant</span>}
+        actions={chatHealth && <Badge tone={chatHealth.ilmu.configured ? "green" : "amber"}>{chatHealth.ilmu.configured ? `ILMU: ${chatHealth.ilmu.model}` : "ILMU key not set"}</Badge>}>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            {turns.length === 0 && (
+              <div className="space-y-3">
+                <EmptyState title="Ask your scheduling assistant" hint="It proposes changes; you review and apply them. Nothing changes without your confirmation." />
+                <div className="space-y-1.5">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500"><CircleHelp size={12} /> Try an example</p>
+                  {EXAMPLES.map((ex) => (
+                    <button key={ex} onClick={() => send(ex)} className="block w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs text-navy-700 hover:border-navy-300">
+                      {ex}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {turns.map((t, i) => (
+              <div key={i} className={t.role === "user" ? "flex justify-end" : "flex justify-start"}>
+                <div className={`max-w-[85%] rounded-xl2 px-3 py-2 text-sm whitespace-pre-wrap ${t.role === "user" ? "bg-navy-600 text-white" : "border border-slate-200 bg-white text-navy-800"}`}>
+                  {t.content}
+                  {t.proposal && <ProposalCard proposal={t.proposal} onApply={apply} onReject={reject} applying={applyingId === t.proposal.id} />}
+                  {t.whatsappText && (
+                    <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-2 text-xs">{t.whatsappText}</pre>
+                  )}
+                </div>
+              </div>
+            ))}
+            {sending && (
+              <div className="flex items-center gap-2 text-sm text-slate-500"><span className="h-2 w-2 animate-bounce rounded-full bg-navy-400" /><span className="h-2 w-2 animate-bounce rounded-full bg-navy-400 [animation-delay:120ms]" /><span className="h-2 w-2 animate-bounce rounded-full bg-navy-400 [animation-delay:240ms]" /> Thinking…</div>
+            )}
+          </div>
+          {error && <div className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>}
+          {/* Quick-command chips (Yicheng's console): always visible above input.
+              Query chips send immediately; action chips fill the template. */}
+          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-3 pt-2">
+            {[
+              { label: "Show weekly hours", cmd: "Show each staff member's weekly hours", send: true },
+              { label: "Who is free Friday?", cmd: "Who is available to work this Friday?", send: true },
+              { label: "Remove a shift", cmd: "Remove ", send: false },
+              { label: "Swap shifts", cmd: "Swap ", send: false },
+              { label: "Grant leave", cmd: "Grant leave for ", send: false },
+            ].map((c) => (
+              <button key={c.label}
+                onClick={() => (c.send ? send(c.cmd) : setInput(c.cmd))}
+                disabled={sending}
+                className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] text-sky-700 transition-colors hover:bg-sky-100 disabled:opacity-50">
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+            <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. Remove Ali's Monday shift / 把Ali的早班换成晚班" />
+            <Button type="submit" loading={sending} disabled={!input.trim()}><Send size={14} /> Send</Button>
+          </form>
+        </div>
+      </Card>
+
+      {/* Side rail: workflow + rules */}
+      <div className="w-full space-y-3 lg:w-72">
+        <Card title="Workflow">
+          <ol className="space-y-1.5 text-xs text-slate-600">
+            {["Your instruction (EN / BM / 中文)", "AI interprets into actions", "Backend validates hard rules", "Proposal preview", "You confirm", "Applied to draft"].map((s, i) => (
+              <li key={i} className="flex items-center gap-1.5">
+                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-navy-100 text-[10px] font-bold text-navy-700">{i + 1}</span>
+                {s}{i < 5 && <ArrowRight size={10} className="text-slate-300" />}
+              </li>
+            ))}
+          </ol>
+        </Card>
+        <Card title="Guardrails">
+          <ul className="space-y-1.5 text-xs text-slate-600">
+            <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Nothing applies without your confirmation</li>
+            <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Pinned shifts are preserved</li>
+            <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Blocked proposals cannot be applied</li>
+            <li className="flex gap-1.5"><AlertTriangle size={12} className="mt-0.5 text-amber-500" /> Published rosters are never silently overwritten</li>
+            <li className="flex gap-1.5"><X size={12} className="mt-0.5 text-red-500" /> No undo — the audit log records every apply</li>
+          </ul>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+// ── Proposal preview card ────────────────────────────────────────────────────
+function ProposalCard({ proposal, onApply, onReject, applying }: {
+  proposal: ChatProposal; onApply: (p: ChatProposal) => void; onReject: (p: ChatProposal) => void; applying: boolean;
+}) {
+  const v = proposal.validation;
+  const tone = v.status === "blocked" ? "red" : v.status === "warning" ? "amber" : "green";
+  const preview = proposal.preview;
+
+  // show the would-be roster entries touched by the actions
+  const touchedIds = new Set(proposal.actions.flatMap((a) => ("entryId" in a ? [a.entryId] : "entryIdA" in a ? [a.entryIdA, a.entryIdB] : [])));
+
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="font-semibold text-navy-700">Proposal</span>
+        <Badge tone={tone}>{v.status === "ok" ? "valid" : v.status}</Badge>
+      </div>
+      <p className="mb-2 text-slate-700">{proposal.summary}</p>
+
+      {/* Affected actions */}
+      <div className="mb-2 space-y-1">
+        {proposal.actions.map((a, i) => (
+          <div key={i} className="rounded bg-white px-2 py-1 text-slate-600">
+            <span className="font-medium text-navy-700">{a.type.replace("_", " ")}</span>
+            {a.type === "add" && ` — ${a.date} (${a.staffId ?? "open"})`}
+            {a.type === "apply_leave" && ` — ${a.staffId} on ${a.date}`}
+            {a.type === "swap" && " — exchange the two staff"}
+          </div>
+        ))}
+      </div>
+
+      {/* Validation issues */}
+      {v.issues.length > 0 && (
+        <div className="mb-2 space-y-1">
+          {v.issues.map((iss, i) => (
+            <p key={i} className={`rounded px-2 py-1 ${iss.violations.length > 0 ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"}`}>
+              {iss.violations.length > 0 ? "⛔ " : "⚠️ "}{iss.message}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {/* Before/after preview */}
+      {preview && (
+        <details className="mb-2">
+          <summary className="cursor-pointer text-navy-600">Preview roster after applying ({preview.entries.length} entries)</summary>
+          <div className="mt-1 max-h-40 overflow-y-auto rounded bg-white p-2">
+            <table className="w-full text-[11px]">
+              <tbody>
+                {preview.entries.filter((e) => touchedIds.has(e.id) || e.id.startsWith("proposed-")).slice(0, 20).map((e) => (
+                  <tr key={e.id} className="border-t border-slate-100">
+                    <td className="py-0.5 pr-2 font-medium">{dayName(e.date)} {e.date.slice(5)}</td>
+                    <td className="py-0.5 pr-2">{e.staffId === "unassigned" ? <span className="text-red-600">OPEN</span> : e.staffId}</td>
+                    <td className="py-0.5 pr-2 text-slate-500">{hhmm(e.start)}–{hhmm(e.end)}</td>
+                    <td className="py-0.5 text-slate-400">{e.changeNote}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+
+      {/* Actions */}
+      {proposal.status === "pending" && (
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="secondary" onClick={() => onReject(proposal)}><X size={12} /> Reject</Button>
+          <Button variant="success" onClick={() => onApply(proposal)} loading={applying} disabled={v.status === "blocked"}>
+            <Check size={12} /> Apply
+          </Button>
+        </div>
+      )}
+      {proposal.status === "applied" && <Badge tone="green">applied ✓</Badge>}
+      {proposal.status === "rejected" && <Badge tone="grey">rejected</Badge>}
+      {v.status === "blocked" && <p className="pt-1 text-[11px] text-red-600">Blocked by hard rules — adjust the request and try again.</p>}
+    </div>
+  );
+}

@@ -2,444 +2,92 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>ShiftCover — dev console</title>
+<title>ShiftCover — backend test bench</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 20px; background: #f1f5f9; color: #0f172a; }
-  h1 { font-size: 20px; margin: 0; } h2 { font-size: 15px; margin: 0 0 10px; } h3 { font-size: 14px; margin: 12px 0 6px; }
-  .note { color: #64748b; font-size: 12px; }
-  section { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-  label { font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
-  input, select { padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
-  button { padding: 7px 16px; background: #2563eb; color: #fff; border: 0; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #f8fafc; color: #0f172a; }
+  h1 { font-size: 20px; } .note { color: #64748b; font-size: 13px; }
+  .bar { display: flex; gap: 10px; align-items: center; margin: 16px 0; }
+  button { padding: 8px 18px; background: #2563eb; color: #fff; border: 0; border-radius: 8px; cursor: pointer; font-size: 14px; }
   button:hover { background: #1d4ed8; }
-  button.secondary { background: #64748b; } button.danger { background: #dc2626; } button.ok { background: #16a34a; }
-  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
-  th, td { border: 1px solid #e2e8f0; padding: 5px 7px; text-align: left; vertical-align: top; }
+  input { padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; width: 90px; }
+  .shop { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .shop h2 { font-size: 16px; margin: 0 0 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; }
   th { background: #f1f5f9; }
-  .chip { display: inline-block; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 2px 6px; margin: 1px; font-size: 12px; cursor: pointer; }
-  .chip:hover { background: #dbeafe; }
-  .chip .br { color: #d97706; font-size: 11px; }
-  .warn { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px; font-size: 12.5px; }
-  .ok { color: #16a34a; font-size: 13px; }
-  .ungiven { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px; font-size: 12.5px; }
-  dialog { border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; width: 440px; max-width: 92vw; }
-  .viol { color: #dc2626; font-size: 12px; }
-  .rowbtns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
-  #login { max-width: 340px; margin: 60px auto; }
-  .badge { background:#dc2626; color:#fff; border-radius:10px; padding:1px 7px; font-size:11px; }
-  .status-pending { color:#d97706; } .status-approved { color:#16a34a; } .status-denied { color:#dc2626; }
+  .warn { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px; margin-bottom: 16px; font-size: 13px; }
+  .warn li { margin: 2px 0; }
+  .ok { color: #16a34a; }
+  .ungiven { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px; margin-bottom: 16px; font-size: 13px; }
 </style>
 </head>
 <body>
-
-<!-- ================= LOGIN ================= -->
-<div id="login" class="section">
-  <h1>ShiftCover</h1>
-  <p class="note">Dev bench login. Owner: owner / owner123 · Staff: e.g. ali / temp-ali</p>
-  <label>Username <input id="lu"></label>
-  <label>Password <input id="lp" type="password"></label>
-  <div class="rowbtns"><button onclick="doLogin()">Log in</button><span id="lerr" class="viol"></span></div>
+<h1>ShiftCover — backend test bench</h1>
+<div class="note">Dev-only UI for testing the roster engine. Not the real frontend — that belongs to the frontend teammate.</div>
+<div class="bar">
+  <button id="gen">Generate roster</button>
+  <label>Seed: <input id="seed" type="number" value="42"></label>
+  <span class="note">(same seed = same roster; change it for "Generate again")</span>
 </div>
-
-<!-- ================= APP ================= -->
-<div id="app" style="display:none">
-<div class="bar" style="margin-bottom:14px">
-  <h1>ShiftCover <span id="whoami" class="note"></span></h1>
-  <span style="flex:1"></span>
-  <button class="secondary" onclick="doLogout()">Log out</button>
-</div>
-<div id="ownerView" style="display:none"></div>
-<div id="staffView" style="display:none"></div>
-</div>
-
-<dialog id="dlg"><h2 id="dlgTitle"></h2><div id="dlgBody"></div>
-  <div class="rowbtns"><button class="secondary" onclick="document.getElementById('dlg').close()">Close</button></div>
-</dialog>
+<div id="out"></div>
 
 <script>
-const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const hhmm = m => String(Math.floor(m/60)).padStart(2,"0") + ":" + String(m%60).padStart(2,"0");
-const parse = s => { const [h,m]=s.split(":").map(Number); return h*60+m; };
-const isoAdd = (ws,i) => { const d=new Date(ws); d.setDate(d.getDate()+i); return d.toISOString().slice(0,10); };
-let ME = null, S = null; // session, app state
 
-// ---------- auth ----------
-async function doLogin() {
-  const r = await fetch("/api/login", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ username: lu.value, password: lp.value }) });
-  if (!r.ok) { lerr.textContent = "Wrong username or password"; return; }
-  ME = await r.json();
-  document.getElementById("login").style.display = "none";
-  document.getElementById("app").style.display = "block";
-  document.getElementById("whoami").textContent = `— ${ME.name} (${ME.role})`;
-  if (ME.role === "owner") ownerInit(); else staffInit();
-}
-async function doLogout() { await fetch("/api/logout", { method:"POST" }); location.reload(); }
-
-// ================= OWNER =================
-const BIZ_FIELDS = [
-  ["maxHoursPerDay","Max hours / day"],["maxHoursPerWeek","Max hours / week"],
-  ["maxSpreadOverHours","Max spread-over (h)"],["breakRequiredAfterHours","Break after (h work)"],
-  ["mealBreakMinutes","Meal break (min)"],["minRestGapHours","Min rest gap (h)"],
-  ["restDaysPerWeek","Rest days / week"],["offdayRequestsPerWeek","Off-day reqs / week"],
-];
-
-async function ownerInit() {
-  document.getElementById("ownerView").style.display = "block";
-  S = await (await fetch("/api/defaults")).json();
-  document.getElementById("ownerView").innerHTML = `
-    <section><h2>👤 Staff accounts</h2><div id="accountsBox"></div>
-      <h3>Add staff account</h3>
-      <div class="bar">
-        <label>Name <input id="newName"></label>
-        <label>Phone <input id="newPhone" value="01x-0000000"></label>
-        <button onclick="addAccount()">＋ Add & create login</button>
-        <span id="newTemp" class="ok"></span>
-      </div></section>
-    <section><h2>📨 Leave applications <span id="leaveBadge" class="badge"></span></h2><div id="leaveBox"></div></section>
-    <section><h2>⚙ Business rules</h2><div class="grid" id="bizRules"></div></section>
-    <section><h2>🏪 Shops & shift templates</h2><div id="shopsBox"></div></section>
-    <section><h2>👥 Staff settings</h2><div id="staffBox"></div></section>
-    <section><div class="bar">
-      <h2 style="margin:0">📅 Roster — week of <span id="weekLabel"></span></h2><span style="flex:1"></span>
-      <label>Seed <input id="seed" type="number" value="42" style="width:70px"></label>
-      <button onclick="generate()">⚡ Generate</button>
-      <button class="secondary" onclick="publish()">📤 Publish to staff</button>
-      <button class="secondary" onclick="savePicture()">📸 Save as picture</button>
-    </div><div id="rosterOut" style="margin-top:10px"></div></section>`;
-  renderBiz(); renderShops(); renderStaff(); renderAccounts(); renderLeaves();
-  document.getElementById("weekLabel").textContent = S.weekStart;
-  await generate();
-}
-
-function renderBiz() {
-  document.getElementById("bizRules").innerHTML = BIZ_FIELDS.map(([k,label]) =>
-    `<label>${label}<input data-biz="${k}" type="number" value="${S.business[k]}"></label>`).join("");
-  document.querySelectorAll("[data-biz]").forEach(inp =>
-    inp.addEventListener("change", async () => {
-      S.business[inp.dataset.biz] = Number(inp.value);
-      if (S.entries?.length) { await revalidate(); renderRoster(); }  // reminder only, roster untouched
-    }));
-}
-function renderShops() {
-  document.getElementById("shopsBox").innerHTML = S.shops.map((shop, si) => {
-    const tmpl = S.shiftTemplates.filter(t => t.shopId === shop.id);
-    return `<details ${si===0?"open":""}><summary><b>${shop.name}</b> (min pax: <input data-shopmin="${shop.id}" type="number" min="1" value="${shop.minPeopleInShop}" style="width:40px">)</summary>
-      <div class="grid" style="margin:8px 0">${tmpl.map(t => `
-        <div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px">
-          <b>${t.name}</b>
-          <label>Start <input data-t="${t.id}" data-f="start" type="time" value="${hhmm(t.start)}"></label>
-          <label>End <input data-t="${t.id}" data-f="end" type="time" value="${hhmm(t.end)}"></label>
-          <label>Needed wkday <input data-t="${t.id}" data-f="wd" type="number" min="0" max="6" value="${t.staffNeeded[1]}"></label>
-          <label>Needed weekend <input data-t="${t.id}" data-f="we" type="number" min="0" max="6" value="${t.staffNeeded[6]}"></label>
-          <label>Break window (${t.breakName}) <input data-t="${t.id}" data-f="bw1" type="time" value="${hhmm(t.breakWindowStart)}"><input data-t="${t.id}" data-f="bw2" type="time" value="${hhmm(t.breakWindowEnd)}"></label>
-        </div>`).join("")}</div></details>`;
-  }).join("");
-  document.querySelectorAll("[data-shopmin]").forEach(inp =>
-    inp.addEventListener("change", () => S.shops.find(s=>s.id===inp.dataset.shopmin).minPeopleInShop = Number(inp.value)));
-  document.querySelectorAll("[data-t]").forEach(inp => inp.addEventListener("change", async () => {
-    const t = S.shiftTemplates.find(x=>x.id===inp.dataset.t); const f=inp.dataset.f, v=inp.value;
-    if (f==="start") t.start = parse(v); else if (f==="end") t.end = parse(v);
-    else if (f==="wd") t.staffNeeded = {0:t.staffNeeded[0],1:+v,2:+v,3:+v,4:+v,5:+v,6:t.staffNeeded[6]};
-    else if (f==="we") t.staffNeeded = {0:+v,1:t.staffNeeded[1],2:t.staffNeeded[2],3:t.staffNeeded[3],4:t.staffNeeded[4],5:t.staffNeeded[5],6:+v};
-    else if (f==="bw1") t.breakWindowStart = parse(v); else if (f==="bw2") t.breakWindowEnd = parse(v);
-    if (S.entries?.length) { await revalidate(); renderRoster(); }
-  }));
-}
-function renderStaff() {
-  document.getElementById("staffBox").innerHTML = `<div class="grid">` + S.staff.filter(s=>s.active!==false).map(s => `
-    <div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px">
-      <b>${s.name}</b>
-      <label>Home shop <select data-st="${s.id}" data-f="home">${S.shops.map(sh=>`<option value="${sh.id}" ${sh.id===s.homeShopId?"selected":""}>${sh.name}</option>`).join("")}</select></label>
-      <label>Can work at <input data-st="${s.id}" data-f="allowed" value="${s.allowedShopIds.join(",")}"></label>
-      <label>Fixed off <select data-st="${s.id}" data-f="off"><option value="">none</option>${DAYS.map((d,i)=>`<option value="${(i+1)%7}" ${s.fixedOffDay===(i+1)%7?"selected":""}>${d}</option>`).join("")}</select></label>
-      <label>Max h/wk <input data-st="${s.id}" data-f="maxh" type="number" value="${s.maxHoursPerWeek ?? 45}" style="width:60px"></label>
-    </div>`).join("") + `</div>`;
-  document.querySelectorAll("[data-st]").forEach(inp => inp.addEventListener("change", async () => {
-    const s = S.staff.find(x=>x.id===inp.dataset.st); const f=inp.dataset.f, v=inp.value;
-    if (f==="home") s.homeShopId = v;
-    else if (f==="allowed") s.allowedShopIds = v.split(",").map(x=>x.trim()).filter(Boolean);
-    else if (f==="off") s.fixedOffDay = v===""?null:Number(v);
-    else if (f==="maxh") s.maxHoursPerWeek = Number(v);
-    if (S.entries?.length) { await revalidate(); renderRoster(); }
-  }));
-}
-
-// ---------- accounts ----------
-async function renderAccounts() {
-  const accs = await (await fetch("/api/accounts")).json();
-  document.getElementById("accountsBox").innerHTML = `<table><tr><th>Name</th><th>Username</th><th>Status</th><th></th></tr>` +
-    accs.map(a => `<tr><td>${a.name}</td><td>${a.username}</td>
-      <td>${a.active?"active":"removed"}</td>
-      <td class="rowbtns">
-        ${a.active?`<button class="danger" onclick="removeAccount('${a.staffId}')">Remove</button>`:""}
-        <button class="secondary" onclick="resetAccount('${a.staffId}','${a.name}')">Reset password</button>
-      </td></tr>`).join("") + `</table>`;
-}
-async function addAccount() {
-  const r = await fetch("/api/accounts/add", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ name: document.getElementById("newName").value, phone: document.getElementById("newPhone").value }) });
-  const out = await r.json();
-  document.getElementById("newTemp").textContent = `Created! username: ${out.username} · temp password: ${out.tempPassword} (copy for WhatsApp)`;
-  S = await (await fetch("/api/defaults")).json();
-  renderAccounts(); renderStaff();
-}
-async function removeAccount(id) {
-  await fetch("/api/accounts/remove", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ staffId: id }) });
-  S = await (await fetch("/api/defaults")).json();
-  renderAccounts(); renderStaff();
-}
-async function resetAccount(id, name) {
-  const r = await fetch("/api/accounts/reset", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ staffId: id }) });
-  const out = await r.json();
-  alert(`New temp password for ${name}: ${out.tempPassword}`);
-}
-
-// ---------- leave admin ----------
-async function renderLeaves() {
-  const apps = await (await fetch("/api/leave-admin/list")).json();
-  const pending = apps.filter(a=>a.status==="pending").length;
-  document.getElementById("leaveBadge").textContent = pending ? pending : "";
-  document.getElementById("leaveBox").innerHTML = apps.length ? `<table>
-    <tr><th>Staff</th><th>Date</th><th>Reason</th><th>Files</th><th>Status</th><th></th></tr>` +
-    apps.map(a => `<tr><td>${a.staffName}</td><td>${a.date}</td><td>${a.reason}${a.note?` — ${a.note}`:""}</td>
-      <td>${a.files.map(f=>f.name).join(", ")||"—"}</td>
-      <td class="status-${a.status}">${a.status}${a.status==="denied"&&a.denyReason?` (${a.denyReason})`:""}</td>
-      <td class="rowbtns">${a.status==="pending"?`
-        <button class="ok" onclick="decide('${a.id}','approve')">✅ Approve</button>
-        <button class="danger" onclick="decide('${a.id}','deny')">✖ Deny</button>`:""}</td></tr>`).join("") +
-    `</table>` : `<span class="note">No leave applications yet. Log in as a staff in another browser/incognito to apply.</span>`;
-}
-async function decide(id, what) {
-  let reason;
-  if (what === "deny") { reason = prompt("Deny reason (staff will see it):") ?? ""; if (reason===null) return; }
-  await fetch(`/api/leave-admin/${what}`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ id, reason }) });
-  renderLeaves();
-}
-
-// ---------- generate / roster ----------
 async function generate() {
-  const seed = Number(document.getElementById("seed").value) || 42;
-  const r = await (await fetch("/api/generate", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ weekStart: S.weekStart, business: S.business, shops: S.shops,
-      shiftTemplates: S.shiftTemplates, staff: S.staff, offDayRequests: S.offDayRequests, seed }) })).json();
-  S.entries = r.entries; S.warnings = r.warnings; S.ungiven = r.ungivenOffDays;
-  renderRoster();
-}
+  const seed = document.getElementById("seed").value || 42;
+  const res = await fetch(`/api/generate?seed=${seed}`);
+  const r = await res.json();
+  const out = document.getElementById("out");
 
-// Re-validate the current (possibly manually edited) roster. Reminders only —
-// never blocks editing or any other function.
-async function revalidate() {
-  const r = await (await fetch("/api/validate", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ weekStart: S.weekStart, business: S.business, shops: S.shops,
-      staff: S.staff, offDayRequests: S.offDayRequests, entries: S.entries }) })).json();
-  S.warnings = r.warnings;
-  // flag chips involved in violations
-  for (const e of S.entries) e.ruleWarning = r.warnings.some(w => w.staffId === e.staffId && w.date === e.date);
-}
-async function publish() {
-  const r = await (await fetch("/api/publish", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ entries: S.entries }) })).json();
-  alert(`Published ${r.count} entries. Staff can now see this roster.`);
-}
+  let html = `<div class="note">Week ${r.weekStart} · ${r.entries.length} entries · seed ${r.seed}</div>`;
 
-function renderRoster() {
-  const out = document.getElementById("rosterOut");
-  let html = "";
-  if (S.warnings?.length) html += `<div class="warn"><b>⚠ ${S.warnings.length} warning(s)</b><ul>${S.warnings.map(w=>`<li>[${w.code}] ${w.message}</li>`).join("")}</ul></div>`;
-  else html += `<div class="ok">✓ No warnings</div><br>`;
-  if (S.ungiven?.length) html += `<div class="ungiven"><b>Off-day requests not given</b><ul>${S.ungiven.map(u=>`<li>${S.staff.find(s=>s.id===u.staffId)?.name}: ${u.reason}</li>`).join("")}</ul></div>`;
-  for (const shop of S.shops) {
-    html += `<div style="margin-bottom:14px"><b style="color:${shop.colour}">${shop.name}</b>
-      <table><tr><th>Shift</th>${DAYS.map(d=>`<th>${d}</th>`).join("")}</tr>`;
-    for (const t of S.shiftTemplates.filter(t=>t.shopId===shop.id)) {
-      html += `<tr><td><b>${t.name}</b><br><span class="note">${hhmm(t.start)}–${hhmm(t.end)}</span></td>`;
-      for (let i=0;i<7;i++) {
-        const iso = isoAdd(S.weekStart, i);
-        const cell = (S.entries||[]).filter(e=>e.shiftTemplateId===t.id && e.date===iso);
-        html += `<td style="min-width:110px">${cell.map(chipHtml).join("")}
-          <div class="chip" style="background:#f8fafc;border-style:dashed" onclick="addTo('${shop.id}','${t.id}','${iso}')">+ add</div></td>`;
+  if (r.warnings.length) {
+    html += `<div class="warn"><b>⚠ Warnings (${r.warnings.length})</b><ul>` +
+      r.warnings.map(w => `<li>[${w.code}] ${w.message}</li>`).join("") + "</ul></div>";
+  } else {
+    html += `<div class="ok">✓ No warnings — all rules satisfied</div><br>`;
+  }
+  if (r.ungivenOffDays.length) {
+    html += `<div class="ungiven"><b>Off-day requests not given</b><ul>` +
+      r.ungivenOffDays.map(u => `<li>${r.staff.find(s=>s.id===u.staffId)?.name}: ${u.reason}</li>`).join("") + "</ul></div>";
+  }
+
+  for (const shop of r.shops) {
+    html += `<div class="shop"><h2 style="color:${shop.colour}">${shop.name}</h2><table><tr><th>Shift</th>` +
+      DAYS.map(d => `<th>${d}</th>`).join("") + "</tr>";
+    for (const t of r.templates.filter(t => t.shopId === shop.id)) {
+      html += `<tr><td><b>${t.name}</b></td>`;
+      for (let i = 0; i < 7; i++) {
+        const date = new Date(r.weekStart); date.setDate(date.getDate() + i);
+        const iso = date.toISOString().slice(0,10);
+        const entries = r.entries.filter(e => e.shiftTemplateId === t.id && e.date === iso);
+        html += `<td>${entries.map(e => {
+          const name = r.staff.find(s => s.id === e.staffId)?.name ?? e.staffId;
+          const br = e.breakStart !== undefined ? ` <span class="note">(${hhmm(e.breakStart)})</span>` : "";
+          const warn = e.ruleWarning ? " ⚠" : "";
+          return name + br + warn;
+        }).join("<br>") || "—"}</td>`;
       }
-      html += `</tr>`;
+      html += "</tr>";
     }
-    html += `</table></div>`;
+    html += "</table></div>";
   }
-  html += `<table><tr><th>Staff</th><th>Hours</th><th>Days</th><th>Pinned</th></tr>`;
-  for (const s of S.staff.filter(x=>x.active!==false)) {
-    const mine = (S.entries||[]).filter(e=>e.staffId===s.id);
-    const h = mine.reduce((sum,e)=>sum+(e.end-e.start),0)/60;
-    const cap = s.maxHoursPerWeek ?? S.business.maxHoursPerWeek;
-    html += `<tr><td>${s.name}${h>cap?` <span class="viol">over cap!</span>`:""}</td><td>${h.toFixed(1)} / ${cap} h</td>
-      <td>${new Set(mine.map(e=>e.date)).size}</td><td>${mine.filter(e=>e.pinned).length}</td></tr>`;
+
+  // hours table
+  html += `<div class="shop"><h2>Weekly hours</h2><table><tr><th>Staff</th><th>Hours</th><th>Shifts</th></tr>`;
+  for (const s of r.staff) {
+    const mine = r.entries.filter(e => e.staffId === s.id);
+    const h = mine.reduce((sum, e) => sum + (e.end - e.start), 0) / 60;
+    html += `<tr><td>${s.name}</td><td>${h.toFixed(1)} / 45 h</td><td>${mine.length}</td></tr>`;
   }
-  html += `</table>`;
+  html += "</table></div>";
   out.innerHTML = html;
 }
-function chipHtml(e) {
-  const name = S.staff.find(s=>s.id===e.staffId)?.name ?? e.staffId;
-  return `<span class="chip" onclick="entryMenu('${e.id}')">${name}${e.breakStart!==undefined?` <span class="br">☕${hhmm(e.breakStart)}</span>`:""}${e.pinned?" 📌":""}${e.ruleWarning?" ⚠":""}</span>`;
-}
-window.entryMenu = (id) => {
-  const e = S.entries.find(x=>x.id===id); if (!e) return;
-  const dlg = document.getElementById("dlg"), body = document.getElementById("dlgBody");
-  document.getElementById("dlgTitle").textContent = `${S.staff.find(s=>s.id===e.staffId)?.name} — ${e.date} ${hhmm(e.start)}–${hhmm(e.end)}`;
-  const opts = []; for (let t=e.start; t+30<=e.end; t+=30) opts.push(t);
-  body.innerHTML = `<label>Break <select id="brk">${opts.map(t=>`<option value="${t}" ${t===e.breakStart?"selected":""}>${hhmm(t)}</option>`).join("")}</select></label>
-    <label style="margin-top:8px"><input type="checkbox" id="pinn" ${e.pinned?"checked":""}> 📌 Pinned</label>
-    <div class="rowbtns"><button class="danger" onclick="removeEntry('${id}')">🗑 Remove</button>
-    <button onclick="saveEntry('${id}')">💾 Save</button></div>`;
-  dlg.showModal();
-};
-window.saveEntry = async (id) => {
-  const e = S.entries.find(x=>x.id===id);
-  e.breakStart = Number(document.getElementById("brk").value);
-  e.breakEnd = e.breakStart + S.business.mealBreakMinutes;
-  e.pinned = document.getElementById("pinn").checked;
-  document.getElementById("dlg").close();
-  renderRoster(); await revalidate(); renderRoster();
-};
-window.removeEntry = async (id) => {
-  S.entries = S.entries.filter(x=>x.id!==id);
-  document.getElementById("dlg").close();
-  renderRoster(); await revalidate(); renderRoster();
-};
-window.addTo = async (shopId, templateId, date) => {
-  const t = S.shiftTemplates.find(x=>x.id===templateId);
-  const cands = await (await fetch("/api/candidates", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ business:S.business, shops:S.shops, staff:S.staff, offDayRequests:S.offDayRequests,
-      existing:S.entries, date, shopId, start:t.start, end:t.end }) })).json();
-  const dlg = document.getElementById("dlg"), body = document.getElementById("dlgBody");
-  document.getElementById("dlgTitle").textContent = `Add to ${t.name} — ${date}`;
-  body.innerHTML = cands.map(c => c.violations.length===0
-    ? `<div class="chip" onclick="pickAdd('${c.staffId}','${shopId}','${templateId}','${date}')">✅ ${S.staff.find(s=>s.id===c.staffId)?.name}</div>`
-    : `<span class="viol">⛔ ${S.staff.find(s=>s.id===c.staffId)?.name} — ${c.violations.join(", ")}</span>`).join("<br>");
-  dlg.showModal();
-};
-window.pickAdd = async (staffId, shopId, templateId, date) => {
-  const t = S.shiftTemplates.find(x=>x.id===templateId);
-  S.entries.push({ id:"m"+Date.now()+Math.random(), staffId, shopId, shiftTemplateId:templateId, date,
-    start:t.start, end:t.end, status:"normal", pinned:true, ruleWarning:false,
-    breakStart:t.breakWindowStart, breakEnd:t.breakWindowStart+S.business.mealBreakMinutes });
-  document.getElementById("dlg").close();
-  renderRoster(); await revalidate(); renderRoster();
-};
-window.savePicture = () => {
-  const canvas = document.createElement("canvas"); const scale = 2, W = 1200;
-  canvas.width = W*scale; canvas.height = 1600*scale;
-  const ctx = canvas.getContext("2d"); ctx.scale(scale, scale);
-  ctx.fillStyle = "#fff"; ctx.fillRect(0,0,W,1600);
-  ctx.fillStyle = "#0f172a"; ctx.font = "bold 26px sans-serif"; ctx.fillText(`Roster ${S.weekStart}`, 30, 50);
-  ctx.font = "12px sans-serif"; ctx.fillStyle = "#64748b"; ctx.fillText(`Updated ${new Date().toLocaleString()} · ShiftCover`, 30, 72);
-  let y = 110;
-  for (const shop of S.shops) {
-    ctx.fillStyle = shop.colour; ctx.font = "bold 20px sans-serif"; ctx.fillText(shop.name, 30, y); y += 14;
-    ctx.font = "bold 12px sans-serif"; ctx.fillStyle = "#0f172a";
-    const colW = (W-60)/8;
-    DAYS.forEach((d,i)=>ctx.fillText(d, 30+colW*(i+1), y)); y += 18;
-    for (const t of S.shiftTemplates.filter(t=>t.shopId===shop.id)) {
-      ctx.fillStyle = "#0f172a"; ctx.font = "bold 13px sans-serif"; ctx.fillText(t.name, 30, y);
-      for (let i=0;i<7;i++) {
-        const iso = isoAdd(S.weekStart,i);
-        const names = (S.entries||[]).filter(e=>e.shiftTemplateId===t.id && e.date===iso)
-          .map(e=>{const s=S.staff.find(x=>x.id===e.staffId);return s?s.name+(e.breakStart!==undefined?` ☕${hhmm(e.breakStart)}`:""):"";});
-        ctx.font = "12px sans-serif"; ctx.fillStyle = "#334155";
-        let yy = y;
-        for (const n of names) { ctx.fillText(n, 30+colW*(i+1), yy); yy += 15; }
-      }
-      y += 56;
-    }
-    y += 24;
-  }
-  const a = document.createElement("a"); a.download = `roster-${S.weekStart}.png`; a.href = canvas.toDataURL("image/png"); a.click();
-};
 
-// ================= STAFF =================
-async function staffInit() {
-  document.getElementById("staffView").style.display = "block";
-  await loadStaffPage("schedule");
-}
-async function loadStaffPage(tab) {
-  const d = await (await fetch("/api/my-schedule")).json();
-  const v = document.getElementById("staffView");
-  let html = `<section><div class="bar">
-    <h2 style="margin:0">Hi ${d.name} 👋</h2><span style="flex:1"></span>
-    <button class="${tab==="schedule"?"":"secondary"}" onclick="loadStaffPage('schedule')">📅 My schedule</button>
-    <button class="${tab==="leave"?"":"secondary"}" onclick="loadStaffPage('leave')">📨 Apply leave</button>
-    <button class="${tab==="status"?"":"secondary"}" onclick="loadStaffPage('status')">📋 My requests</button>
-  </div></section>`;
-
-  if (tab === "schedule") {
-    html += `<section><h2>📅 My shifts — week of ${d.weekStart}</h2>
-      <table><tr><th>Day</th><th>Shop</th><th>Shift</th><th>Time</th><th>Break</th></tr>`;
-    for (let i=0;i<7;i++) {
-      const iso = isoAdd(d.weekStart, i);
-      const mine = d.entries.filter(e=>e.date===iso);
-      for (const e of mine) {
-        const t = d.templates.find(x=>x.id===e.shiftTemplateId);
-        const shop = d.shops.find(x=>x.id===e.shopId);
-        html += `<tr><td>${DAYS[i]}</td><td>${shop?.name}</td><td>${t?.name}</td>
-          <td>${hhmm(e.start)}–${hhmm(e.end)}</td><td>${e.breakStart!==undefined?hhmm(e.breakStart):"—"}</td></tr>`;
-      }
-      if (mine.length===0) html += `<tr><td>${DAYS[i]}</td><td colspan="4" class="note">rest day</td></tr>`;
-    }
-    html += `</table>
-      <h3>Full roster (all shops)</h3><div class="grid">`;
-    for (const shop of d.shops) {
-      html += `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px"><b>${shop.name}</b><br>`;
-      for (let i=0;i<7;i++) {
-        const iso = isoAdd(d.weekStart, i);
-        const names = d.allEntries.filter(e=>e.shopId===shop.id && e.date===iso)
-          .map(e=>d.templates.find(x=>x.id===e.shiftTemplateId)?.name[0] + ":" + (d.allNames?.[e.staffId] ?? e.staffId));
-        html += `<span class="note">${DAYS[i]}:</span> ${names.join(", ")||"—"}<br>`;
-      }
-      html += `</div>`;
-    }
-    html += `</div></section>`;
-  }
-
-  if (tab === "leave") {
-    html += `<section><h2>📨 Apply for leave</h2>
-      <div class="bar" style="align-items:flex-start">
-        <label>Date (a day you work) <input id="lvDate" type="date" min="${d.weekStart}" max="${isoAdd(d.weekStart,6)}"></label>
-        <label>Reason <select id="lvReason">
-          ${["Sick/MC","Emergency","Annual leave","Family","Transport","Other"].map(r=>`<option>${r}</option>`).join("")}</select></label>
-        <label>Note <input id="lvNote"></label>
-        <label>Files (MC, letter…) <input id="lvFiles" type="file" multiple accept=".jpg,.png,.pdf"></label>
-        <button onclick="applyLeave()">Submit</button>
-      </div><span id="lvMsg" class="ok"></span>
-      <p class="note">Tip: files stay on your device in this bench; in the real app they go to private storage only the owner can open.</p></section>`;
-  }
-
-  if (tab === "status") {
-    html += `<section><h2>📋 My leave requests</h2>` +
-      (d.leaves.length ? `<table><tr><th>Date</th><th>Reason</th><th>Files</th><th>Status</th><th></th></tr>` +
-        d.leaves.map(l=>`<tr><td>${l.date}</td><td>${l.reason}${l.note?` — ${l.note}`:""}</td>
-          <td>${l.files.map(f=>f.name).join(", ")||"—"}</td>
-          <td class="status-${l.status}">${l.status}${l.status==="denied"&&l.denyReason?` (${l.denyReason})`:""}</td>
-          <td>${l.status==="pending"?`<button class="danger" onclick="cancelLeave('${l.id}')">Cancel</button>`:""}</td></tr>`).join("") +
-        `</table>` : `<span class="note">No requests yet.</span>`) + `</section>`;
-  }
-  v.innerHTML = html;
-}
-window.applyLeave = async () => {
-  const files = [...document.getElementById("lvFiles").files].slice(0,3).map(f=>({ name:f.name, size:f.size, content:"(bench: not uploaded)" }));
-  const tooBig = [...document.getElementById("lvFiles").files].some(f=>f.size > 5*1024*1024);
-  if (tooBig) { document.getElementById("lvMsg").textContent = "Max 5 MB per file"; return; }
-  await fetch("/api/leave", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ date: document.getElementById("lvDate").value,
-      reason: document.getElementById("lvReason").value,
-      note: document.getElementById("lvNote").value, files }) });
-  document.getElementById("lvMsg").textContent = "Submitted! Owner can see it now.";
-};
-window.cancelLeave = async (id) => {
-  await fetch("/api/leave/cancel", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ id }) });
-  loadStaffPage("status");
-};
-
-doLogin && (window.doLogin = doLogin);
+document.getElementById("gen").addEventListener("click", generate);
+generate();
 </script>
-<script>window.doLogin = doLogin; window.doLogout = doLogout;</script>
 </body>
 </html>

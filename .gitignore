@@ -1,0 +1,8 @@
+﻿.env
+.env.*
+!.env.example
+*.log
+node_modules/
+dist/
+data/
+"lityang-remote/"  

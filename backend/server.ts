@@ -1,0 +1,86 @@
+// Unified ShiftCover backend server (P1).
+//
+//   npx tsx server.ts   → http://localhost:4000
+//
+// ONE process, ONE store, per-business SHARED RosterState. Both teammates'
+// modules run unchanged on top of it:
+//   - Lityang's scheduling engine (generate/rules/fairness/breaks) via
+//     /api/roster/* routes
+//   - Yi Cheng's AI chat via /api/chat/* routes (owner-only, same roster state)
+//
+// Auth: bearer session tokens; role checks are enforced server-side.
+// State: in-memory (documented limitation — swap the store for a DB later).
+// ILMU_API_KEY stays in backend/.env and is never returned by any endpoint.
+
+import { createServer } from "node:http";
+import { readFileSync, existsSync } from "node:fs";
+
+// Same lightweight .env loader as chatServer.ts (.env wins over inherited env).
+(function loadEnv() {
+  const path = new URL("./.env", import.meta.url);
+  if (!existsSync(path)) return;
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
+    if (m && m[2] !== "") process.env[m[1]!] = m[2]!.replace(/^["']|["']$/g, "");
+  }
+})();
+
+import { InMemoryStore } from "./src/store";
+import { ApiError, sendJson, readBody, requireAuth } from "./src/api";
+import { allRoutes, type RouteDef } from "./src/routes";
+import { chatRoutes } from "./src/chatRoutes";
+import type { ApiContext } from "./src/api";
+
+const PORT = Number(process.env.PORT ?? 4000);
+const store = new InMemoryStore();
+
+type AnyRoute = { method: string; pattern: RegExp; roles?: RouteDef["roles"]; handler: (ctx: ApiContext, body: any, params: URLSearchParams, ids: string[]) => unknown };
+
+const routeTable: AnyRoute[] = [...allRoutes, ...chatRoutes] as AnyRoute[];
+
+function extractIds(pattern: RegExp, pathname: string): string[] {
+  const match = pattern.exec(pathname);
+  return match ? match.slice(1) : [];
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", "http://localhost");
+
+  if (req.method === "OPTIONS") {
+    sendJson(res, 204, {});
+    return;
+  }
+
+  try {
+    for (const route of routeTable) {
+      if (route.method !== req.method) continue;
+      if (!route.pattern.test(url.pathname)) continue;
+      const ids = extractIds(route.pattern, url.pathname);
+      const roles = route.roles === undefined ? undefined : typeof route.roles === "string" ? [route.roles] : route.roles;
+      // Public routes (register/login/health) get a store-only context — no user.
+      const ctx = roles ? requireAuth(store, req, roles) : ({ store } as ApiContext);
+      const body = req.method === "GET" ? undefined : await readBody(req);
+      const result = await route.handler(ctx, body, url.searchParams, ids);
+      sendJson(res, 200, result);
+      return;
+    }
+    sendJson(res, 404, { error: "Not found" });
+  } catch (err) {
+    if (err instanceof ApiError) {
+      sendJson(res, err.status, { error: err.message, ...(err.details ? { details: err.details } : {}) });
+      return;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    const missingKey = message.includes("ILMU_API_KEY");
+    sendJson(res, missingKey ? 503 : 500, { error: message });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`ShiftCover unified backend (P1) → http://localhost:${PORT}`);
+  console.log(`  auth        : POST /api/auth/register, /api/auth/login (Bearer tokens)`);
+  console.log(`  scheduling  : /api/roster/*, /api/staff, /api/branches, /api/shift-templates, /api/settings`);
+  console.log(`  workflow    : /api/offdays, /api/replacements, /api/staff-portal/*, /api/attendance, /api/notifications`);
+  console.log(`  AI chat     : /api/chat/* (owner-only, shared roster state)`);
+  console.log(`  NOTE: in-memory state; undo removed; audit log kept; ILMU key stays server-side.`);
+});

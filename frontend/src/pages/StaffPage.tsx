@@ -1,0 +1,263 @@
+// Staff management — search, filters, CRUD, account creation with temp
+// credentials, availability and branch permissions. Uses existing staff APIs.
+
+import { useCallback, useState } from "react";
+import { KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
+import { api, type Branch, type Staff } from "../api";
+import {
+  Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, hhmm, Input,
+  Loading, Modal, Select, useAction, useEffectOnce, useToast,
+} from "../ui";
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+export function StaffPage() {
+  const [staff, setStaff] = useState<Staff[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [edit, setEdit] = useState<Staff | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState<Staff | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [credentials, setCredentials] = useState<{ username: string; tempPassword: string } | null>(null);
+  const run = useAction();
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const [s, b] = await Promise.all([api.staff(), api.branches()]);
+      setStaff(s.staff);
+      setBranches(b.branches);
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load staff"); } finally { setLoading(false); }
+  }, []);
+  useEffectOnce(() => { void load(); });
+
+  const filtered = staff.filter((s) => {
+    if (query && !s.name.toLowerCase().includes(query.toLowerCase())) return false;
+    if (typeFilter !== "all" && s.type !== typeFilter) return false;
+    return true;
+  });
+
+  const toggleActive = (s: Staff) => run(async () => {
+    await api.updateStaff(s.id, { active: !s.active });
+    await load();
+  }, s.active ? "Staff deactivated" : "Staff activated");
+
+  const remove = async () => {
+    if (!confirmRemove) return;
+    setBusy(true);
+    const ok = await run(async () => { await api.deleteStaff(confirmRemove.id); await load(); }, "Staff removed");
+    setBusy(false);
+    if (ok) setConfirmRemove(null);
+  };
+
+  if (loading) return <Loading />;
+  if (error && staff.length === 0) return <ErrorState message={error} onRetry={load} />;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-navy-800">Staff Management</h1>
+          <p className="text-xs text-slate-500">{staff.length} staff member(s)</p>
+        </div>
+        <Button onClick={() => setAddOpen(true)}><Plus size={14} /> Add staff</Button>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <div className="relative">
+          <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
+          <Input placeholder="Search by name…" value={query} onChange={(e) => setQuery(e.target.value)} className="w-56 pl-8" />
+        </div>
+        <Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="w-40">
+          <option value="all">All types</option>
+          <option value="full_time">Full-time</option>
+          <option value="part_time">Part-time</option>
+        </Select>
+      </div>
+
+      {filtered.length === 0 ? (
+        <EmptyState title={staff.length === 0 ? "No staff yet" : "No matches"} hint={staff.length === 0 ? "Add your first staff member to start scheduling." : "Try a different search or filter."}
+          action={staff.length === 0 ? <Button onClick={() => setAddOpen(true)}><Plus size={14} /> Add staff</Button> : undefined} />
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {filtered.map((s) => (
+            <Card key={s.id} className="!p-0">
+              <div className="p-4">
+                <div className="mb-2 flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-navy-800">{s.name}</p>
+                    <p className="text-xs text-slate-500">{s.phone || "no phone"}</p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <Badge tone={s.type === "full_time" ? "navy" : "grey"}>{s.type.replace("_", "-")}</Badge>
+                    <Badge tone={s.active ? "green" : "red"}>{s.active ? "active" : "inactive"}</Badge>
+                  </div>
+                </div>
+                <dl className="mb-3 space-y-1 text-xs text-slate-600">
+                  <div><dt className="inline font-medium">Home branch: </dt><dd className="inline">{branches.find((b) => b.id === s.homeShopId)?.name ?? s.homeShopId}</dd></div>
+                  <div><dt className="inline font-medium">Allowed: </dt><dd className="inline">{s.allowedShopIds.map((id) => branches.find((b) => b.id === id)?.name ?? id).join(", ") || "—"}</dd></div>
+                  <div><dt className="inline font-medium">Fixed off day: </dt><dd className="inline">{s.fixedOffDay !== null && s.fixedOffDay !== undefined ? WEEKDAYS[s.fixedOffDay] : "none"}</dd></div>
+                  <div><dt className="inline font-medium">Weekly max: </dt><dd className="inline">{s.maxHoursPerWeek ?? "business default"}</dd></div>
+                  {s.availability.length > 0 && (
+                    <div><dt className="inline font-medium">Unavailable: </dt><dd className="inline">{s.availability.map((a) => `${a.weekday !== undefined ? WEEKDAYS[a.weekday] : a.date} ${hhmm(a.from)}–${hhmm(a.to)}`).join("; ")}</dd></div>
+                  )}
+                </dl>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button variant="secondary" onClick={() => setEdit(s)}>Edit</Button>
+                  <Button variant={s.active ? "danger" : "success"} onClick={() => toggleActive(s)}>
+                    {s.active ? <><UserMinus size={13} /> Deactivate</> : <><UserPlus size={13} /> Activate</>}
+                  </Button>
+                  <Button variant="ghost" onClick={() => setConfirmRemove(s)}><UserMinus size={13} /> Remove</Button>
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <StaffFormModal open={addOpen} staff={null} branches={branches} onClose={() => setAddOpen(false)} reload={load} onCredentials={setCredentials} />
+      <StaffFormModal open={edit !== null} staff={edit} branches={branches} onClose={() => setEdit(null)} reload={load} onCredentials={setCredentials} />
+
+      <ConfirmDialog open={confirmRemove !== null} title={`Remove ${confirmRemove?.name}?`} busy={busy} tone="danger" confirmLabel="Remove"
+        message="The staff record is deactivated (soft delete). Roster history keeps their past shifts."
+        onConfirm={remove} onCancel={() => setConfirmRemove(null)} />
+
+      {/* Temporary credentials modal (staff account creation) */}
+      <Modal open={credentials !== null} title="Staff account created" onClose={() => setCredentials(null)}>
+        <div className="space-y-3 text-sm">
+          <p className="flex items-center gap-2 font-medium text-navy-700"><KeyRound size={15} /> Share these credentials with the staff member:</p>
+          <div className="rounded-lg bg-slate-50 p-3 text-xs">
+            <p><span className="font-medium">Username:</span> {credentials?.username}</p>
+            <p><span className="font-medium">Temporary password:</span> <span className="font-mono">{credentials?.tempPassword}</span></p>
+          </div>
+          <p className="text-xs text-slate-500">They will be asked to set a new password on first login. This password is shown once.</p>
+          <div className="flex justify-end">
+            <Button onClick={() => setCredentials(null)}>Done</Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials }: {
+  open: boolean; staff: Staff | null; branches: Branch[]; onClose: () => void;
+  reload: () => Promise<void>; onCredentials: (c: { username: string; tempPassword: string }) => void;
+}) {
+  const isEdit = staff !== null;
+  const [form, setForm] = useState({
+    name: "", phone: "", type: "full_time", homeShopId: branches[0]?.id ?? "",
+    allowedShopIds: [] as string[], fixedOffDay: "", maxHoursPerWeek: "",
+  });
+  const [account, setAccount] = useState({ create: false, username: "", email: "" });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+
+  const [lastKey, setLastKey] = useState("");
+  const key = `${open}-${staff?.id ?? "new"}`;
+  if (key !== lastKey) {
+    setLastKey(key);
+    setErrors({});
+    if (staff) {
+      setForm({
+        name: staff.name, phone: staff.phone, type: staff.type, homeShopId: staff.homeShopId,
+        allowedShopIds: staff.allowedShopIds, fixedOffDay: staff.fixedOffDay?.toString() ?? "",
+        maxHoursPerWeek: staff.maxHoursPerWeek?.toString() ?? "",
+      });
+    } else {
+      setForm({ name: "", phone: "", type: "full_time", homeShopId: branches[0]?.id ?? "", allowedShopIds: [], fixedOffDay: "", maxHoursPerWeek: "" });
+      setAccount({ create: false, username: "", email: "" });
+    }
+  }
+
+  const submit = async () => {
+    const errs: Record<string, string> = {};
+    if (!form.name.trim()) errs.name = "Name is required.";
+    if (!form.homeShopId) errs.homeShopId = "Home branch is required.";
+    if (!isEdit && account.create && !/^[a-zA-Z0-9._-]{3,40}$/.test(account.username)) errs.username = "3–40 chars: letters, digits, . _ -";
+    setErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+    setBusy(true);
+    try {
+      const body: Record<string, unknown> = {
+        name: form.name.trim(), phone: form.phone, type: form.type, homeShopId: form.homeShopId,
+        allowedShopIds: form.allowedShopIds.length > 0 ? form.allowedShopIds : [form.homeShopId],
+        fixedOffDay: form.fixedOffDay === "" ? null : Number(form.fixedOffDay),
+        maxHoursPerWeek: form.maxHoursPerWeek === "" ? undefined : Number(form.maxHoursPerWeek),
+      };
+      if (!isEdit && account.create) body.account = { username: account.username, email: account.email || undefined };
+      if (isEdit) {
+        await api.updateStaff(staff!.id, body);
+        toast("success", "Staff updated");
+      } else {
+        const r = await api.createStaff(body);
+        if (r.account) onCredentials({ username: r.account.username, tempPassword: r.account.tempPassword });
+        else toast("success", "Staff added");
+      }
+      await reload();
+      onClose();
+    } catch (err) {
+      toast("error", err instanceof Error ? err.message : "Save failed");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open={open} title={isEdit ? `Edit ${staff!.name}` : "Add staff"} onClose={onClose} wide>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Full name" error={errors.name}><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+        <Field label="Phone"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="012-3456789" /></Field>
+        <Field label="Employment type">
+          <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
+            <option value="full_time">Full-time</option>
+            <option value="part_time">Part-time</option>
+          </Select>
+        </Field>
+        <Field label="Home branch" error={errors.homeShopId}>
+          <Select value={form.homeShopId} onChange={(e) => setForm({ ...form, homeShopId: e.target.value })}>
+            <option value="">Select…</option>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </Select>
+        </Field>
+        <Field label="Allowed branches" hint="Ctrl/Cmd-click for multiple; defaults to home branch">
+          <Select multiple value={form.allowedShopIds} onChange={(e) => setForm({ ...form, allowedShopIds: [...e.target.selectedOptions].map((o) => o.value) })} className="h-24">
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </Select>
+        </Field>
+        <Field label="Fixed off day" hint="Same day off every week">
+          <Select value={form.fixedOffDay} onChange={(e) => setForm({ ...form, fixedOffDay: e.target.value })}>
+            <option value="">None</option>
+            {WEEKDAYS.map((d, i) => <option key={i} value={i}>{d}</option>)}
+          </Select>
+        </Field>
+        <Field label="Weekly hour limit" hint="Blank = business default (from Settings)">
+          <Input type="number" min={1} max={80} value={form.maxHoursPerWeek} onChange={(e) => setForm({ ...form, maxHoursPerWeek: e.target.value })} />
+        </Field>
+        {!isEdit && (
+          <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <label className="flex items-center gap-2 text-sm font-medium text-navy-700">
+              <input type="checkbox" checked={account.create} onChange={(e) => setAccount({ ...account, create: e.target.checked })} />
+              Create staff login account
+            </label>
+            {account.create && (
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <Field label="Username" error={errors.username} hint="Used to log in with the business ID">
+                  <Input value={account.username} onChange={(e) => setAccount({ ...account, username: e.target.value })} placeholder="e.g. jtan" />
+                </Field>
+                <Field label="Email (optional)"><Input type="email" value={account.email} onChange={(e) => setAccount({ ...account, email: e.target.value })} /></Field>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button onClick={submit} loading={busy}>{isEdit ? "Save changes" : "Add staff"}</Button>
+      </div>
+    </Modal>
+  );
+}
