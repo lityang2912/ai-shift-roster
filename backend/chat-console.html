@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ShiftCover AI Chat Console</title>
+<style>
+  :root { --blue:#2563eb; --green:#16a34a; --orange:#d97706; --red:#dc2626; --bg:#f4f5f7; }
+  * { box-sizing:border-box; margin:0; font-family:"Segoe UI",system-ui,sans-serif; }
+  body { background:var(--bg); height:100vh; display:flex; flex-direction:column; }
+  header { background:#111827; color:#fff; padding:10px 18px; font-size:15px; }
+  header b { color:#7dd3fc; }
+  main { flex:1; display:flex; min-height:0; }
+  /* ── roster ── */
+  #rosterPane { width:55%; overflow:auto; padding:14px; border-right:1px solid #d1d5db; }
+  #rosterPane h2 { font-size:15px; margin:10px 0 6px; }
+  table { border-collapse:collapse; width:100%; background:#fff; border-radius:8px; overflow:hidden; box-shadow:0 1px 2px rgba(0,0,0,.08); margin-bottom:12px; }
+  th,td { padding:6px 9px; font-size:12.5px; border-bottom:1px solid #eef0f3; text-align:left; }
+  th { background:#e8eefc; position:sticky; top:0; }
+  .chip { display:inline-block; padding:1px 7px; border-radius:10px; font-size:11px; color:#fff; }
+  .warn { color:var(--orange); font-size:11px; }
+  .unassigned { background:#fef3c7; }
+  /* ── chat ── */
+  #chatPane { width:45%; display:flex; flex-direction:column; background:#fff; }
+  #messages { flex:1; overflow-y:auto; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .bubble { max-width:85%; padding:9px 12px; border-radius:12px; font-size:13.5px; line-height:1.45; white-space:pre-wrap; }
+  .user { align-self:flex-end; background:var(--blue); color:#fff; border-bottom-right-radius:3px; }
+  .bot  { align-self:flex-start; background:#eef2f7; color:#111; border-bottom-left-radius:3px; }
+  .card { align-self:flex-start; width:92%; border:1px solid #d1d5db; border-radius:10px; padding:10px 12px; font-size:12.5px; background:#fbfdff; }
+  .card h4 { font-size:13px; margin-bottom:6px; }
+  .card ul { margin:4px 0 8px 18px; }
+  .ok    { color:var(--green); font-weight:600; }
+  .blocked { color:var(--red); font-weight:600; }
+  .warning { color:var(--orange); font-weight:600; }
+  .card button { padding:5px 14px; border:0; border-radius:6px; cursor:pointer; font-size:12.5px; margin-right:8px; color:#fff; }
+  #applyBtn { background:var(--green); } #rejectBtn { background:#6b7280; }
+  #applyBtn:disabled,#rejectBtn:disabled { opacity:.5; cursor:default; }
+  select { width:100%; padding:5px; margin:4px 0 8px; font-size:12.5px; }
+  #inputRow { display:flex; border-top:1px solid #d1d5db; }
+  #input { flex:1; border:0; padding:13px 14px; font-size:14px; outline:none; }
+  #send { background:var(--blue); color:#fff; border:0; padding:0 22px; cursor:pointer; font-size:14px; }
+  #send:disabled { opacity:.6; cursor:wait; }
+  .hint { font-size:11px; color:#6b7280; padding:6px 14px; background:#f9fafb; }
+</style>
+</head>
+<body>
+<header>🛒 <b>ShiftCover</b> · AI Roster Chat Console &nbsp;|&nbsp; <span id="weekLabel"></span></header>
+<main>
+  <div id="rosterPane"><h2>Current roster</h2><div id="roster">Loading…</div><h2>Warnings</h2><div id="warnBox"></div></div>
+  <div id="chatPane">
+    <div id="messages"></div>
+    <div class="hint">English · Bahasa Malaysia · 中文 or mixed — e.g. "把周五Shop A晚班的Nurul换成别人" / "ganti Nurulshift Jumaat" / "add one more to Shop B Saturday"</div>
+    <div id="inputRow"><input id="input" placeholder="Type a message…" autofocus><button id="send">Send</button></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const MINS = (m) => `${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}`;
+const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+let staffNames = {}, shopNames = {}, shopColours = {};
+let lastProposal = null;
+
+async function refreshRoster() {
+  const r = await (await fetch("/api/chat/roster")).json();
+  $("weekLabel").textContent = "Week " + r.weekStart;
+  renderRoster(r);
+}
+
+function renderRoster(r) {
+  const byShop = {};
+  for (const e of r.entries) (byShop[e.shopId] ??= []).push(e);
+  let html = "";
+  for (const [shopId, list] of Object.entries(byShop)) {
+    const dates = [...new Set(list.map(e => e.date))].sort();
+    html += `<h2>${shopNames[shopId] ?? shopId}</h2><table><tr><th>Date</th><th>Shift</th><th>Staff</th><th>Time</th><th>Break</th><th></th></tr>`;
+    for (const d of dates) {
+      for (const e of list.filter(x => x.date === d).sort((a,b)=>a.start-b.start)) {
+        const t = e.shiftTemplateId.split("-").pop();
+        html += `<tr class="${e.staffId==="unassigned"?"unassigned":""}">
+          <td>${d} (${DAYS[new Date(d+"T12:00:00").getDay()]})</td>
+          <td>${t}</td>
+          <td>${staffNames[e.staffId] ?? e.staffId}${e.status==="replacement"?" ⚁":""}</td>
+          <td>${MINS(e.start)}–${MINS(e.end)}</td>
+          <td>${e.breakStart!==undefined ? MINS(e.breakStart)+"–"+MINS(e.breakEnd) : "—"}</td>
+          <td>${e.pinned ? '<span class="chip" style="background:#6b7280">📌</span>' : ""}${e.ruleWarning ? '<span class="warn">⚠</span>' : ""}</td>
+        </tr>`;
+      }
+    }
+    html += "</table>";
+  }
+  $("roster").innerHTML = html;
+  $("warnBox").innerHTML = r.warnings.length
+    ? r.warnings.map(w => `<div class="warn">[${w.code}] ${w.message}</div>`).join("")
+    : '<span style="color:var(--green);font-size:12px">No warnings ✓</span>';
+}
+
+function addBubble(cls, text) {
+  const div = document.createElement("div");
+  div.className = "bubble " + cls;
+  div.textContent = text;
+  $("messages").appendChild(div);
+  $("messages").scrollTop = 1e9;
+  return div;
+}
+
+function proposalCard(p, suggestions) {
+  lastProposal = p;
+  const v = p.validation;
+  const badge = v.status === "ok" ? '<span class="ok">✓ rules OK</span>'
+    : v.status === "blocked" ? '<span class="blocked">✗ blocked by hard rules</span>'
+    : '<span class="warning">⚠ ' + v.issues.length + " warning(s)</span>";
+  const issues = v.issues.length ? `<ul>${v.issues.map(i=>`<li>${i.message}</li>`).join("")}</ul>` : "";
+  // Suggested replacement dropdown when there is an open "add" slot.
+  const addSug = (suggestions ?? []).find(s => true);
+  let sugHtml = "";
+  if (p.status === "pending" && v.status !== "blocked" && addSug && addSug.rankedStaffIds.length) {
+    const opts = addSug.rankedStaffIds.map((id,i) =>
+      `<option value="${id}">${i+1}. ${staffNames[id] ?? id} (fairness rank ${i+1})</option>`).join("");
+    sugHtml = `<label style="font-size:12px">Replacement for ${shopNames[addSug.shopId] ?? addSug.shopId} ${addSug.shiftTemplateId.split("-").pop()} on ${addSug.date}:</label>
+      <select id="staffPick">${opts}</select>`;
+  } else if (p.actions.some(a=>a.type==="add" && !a.staffId)) {
+    sugHtml = `<div class="warn">No legal replacement candidates found for the open shift.</div>`;
+  }
+  const actionsHtml = `<ul>${p.actions.map(a=>{
+    if (a.type==="remove") return `<li>Remove shift ${a.entryId}</li>`;
+    if (a.type==="add") return `<li>Add ${shopNames[a.shopId]??a.shopId} ${a.shiftTemplateId.split("-").pop()} on ${a.date}${a.staffId?` → ${staffNames[a.staffId]??a.staffId}`:" (open slot)"}</li>`;
+    if (a.type==="swap") return `<li>Swap ${a.entryIdA} ↔ ${a.entryIdB}</li>`;
+    if (a.type==="move") return `<li>Move ${a.entryId}</li>`;
+    if (a.type==="change_break") return `<li>Change break on ${a.entryId}</li>`;
+    return `<li>${a.type} ${a.requestId ?? ""}</li>`;
+  }).join("")}</ul>`;
+  const canApply = p.status === "pending" && v.status !== "blocked";
+  const card = document.createElement("div");
+  card.className = "card";
+  card.innerHTML = `<h4>📝 Proposal <code>${p.id}</code> · ${badge}</h4>
+    ${p.summary ? `<div>${p.summary}</div>` : ""}
+    ${actionsHtml}${issues}${sugHtml}
+    <button id="applyBtn" ${canApply?"":"disabled"}>Apply</button>
+    <button id="rejectBtn" ${p.status==="pending"?"":"disabled"}>Reject</button>`;
+  $("messages").appendChild(card);
+  $("messages").scrollTop = 1e9;
+  card.querySelector("#applyBtn").onclick = () => doApply(card);
+  card.querySelector("#rejectBtn").onclick = () => doReject(card);
+}
+
+async function doApply(card) {
+  const btn = card.querySelector("#applyBtn");
+  btn.disabled = true; btn.textContent = "Applying…";
+  const body = { proposalId: lastProposal.id };
+  const pick = card.querySelector("#staffPick");
+  if (pick) body.selectedStaffId = pick.value;
+  const res = await fetch("/api/chat/apply", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) { addBubble("bot", "Apply failed: " + (data.error ?? res.status)); btn.disabled = false; btn.textContent = "Apply"; return; }
+  btn.textContent = "✓ Applied";
+  addBubble("bot", data.openSlots?.length ? `Applied. Open slot(s) remain: ${data.openSlots.map(s=>`${s.date} ${s.shopId} ${s.shiftTemplateId}`).join(", ")}` : "Applied ✓ Roster updated.");
+  refreshRoster();
+}
+
+async function doReject(card) {
+  card.querySelector("#rejectBtn").disabled = true;
+  card.querySelector("#applyBtn").disabled = true;
+  await fetch("/api/chat/reject", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ proposalId: lastProposal.id }) });
+  addBubble("bot", "Proposal rejected.");
+}
+
+async function send() {
+  const input = $("input");
+  const msg = input.value.trim();
+  if (!msg) return;
+  input.value = "";
+  addBubble("user", msg);
+  const btn = $("send"); btn.disabled = true;
+  try {
+    const res = await fetch("/api/chat", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ message: msg }) });
+    const data = await res.json();
+    if (!res.ok) { addBubble("bot", "Error " + res.status + ": " + (data.error ?? "unknown")); }
+    else {
+      addBubble("bot", data.reply ?? "(no reply)");
+      if (data.proposal) proposalCard(data.proposal, data.suggestions);
+      else lastProposal = null;
+    }
+  } catch (e) { addBubble("bot", "Network error: " + e.message); }
+  btn.disabled = false;
+}
+
+async function init() {
+  const roster = await (await fetch("/api/chat/roster")).json();
+  for (const e of roster.entries) {
+    const sid = e.staffId;
+    // staff names arrive from chat endpoint context; fall back to id
+    staffNames[sid] ??= sid;
+  }
+  // Fetch staff/shop display names from a proposals-free source:
+  const meta = await (await fetch("/api/chat/roster")).json();
+  // The roster endpoint returns ids only; names come from the server demo data —
+  // fetch once via the health-provided map:
+  const names = await (await fetch("/api/chat/meta")).json();
+  staffNames = names.staff; shopNames = names.shops; shopColours = names.colours ?? {};
+  refreshRoster();
+  addBubble("bot", "👋 您好！Hai! Hello! 我是 ShiftCover AI 助手。请用中文 / Bahasa Malaysia / English 告诉我要怎么调整排班。");
+}
+$("send").onclick = send;
+$("input").addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+init();
+</script>
+</body>
+</html>
