@@ -1,3 +1,7 @@
 node_modules/
 dist/
 *.tsbuildinfo
+.env
+server.log
+server.log
+server.log
