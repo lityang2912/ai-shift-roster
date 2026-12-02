@@ -118,7 +118,10 @@ function renderBiz() {
   document.getElementById("bizRules").innerHTML = BIZ_FIELDS.map(([k,label]) =>
     `<label>${label}<input data-biz="${k}" type="number" value="${S.business[k]}"></label>`).join("");
   document.querySelectorAll("[data-biz]").forEach(inp =>
-    inp.addEventListener("change", () => S.business[inp.dataset.biz] = Number(inp.value)));
+    inp.addEventListener("change", async () => {
+      S.business[inp.dataset.biz] = Number(inp.value);
+      if (S.entries?.length) { await revalidate(); renderRoster(); }  // reminder only, roster untouched
+    }));
 }
 function renderShops() {
   document.getElementById("shopsBox").innerHTML = S.shops.map((shop, si) => {
@@ -136,12 +139,13 @@ function renderShops() {
   }).join("");
   document.querySelectorAll("[data-shopmin]").forEach(inp =>
     inp.addEventListener("change", () => S.shops.find(s=>s.id===inp.dataset.shopmin).minPeopleInShop = Number(inp.value)));
-  document.querySelectorAll("[data-t]").forEach(inp => inp.addEventListener("change", () => {
+  document.querySelectorAll("[data-t]").forEach(inp => inp.addEventListener("change", async () => {
     const t = S.shiftTemplates.find(x=>x.id===inp.dataset.t); const f=inp.dataset.f, v=inp.value;
     if (f==="start") t.start = parse(v); else if (f==="end") t.end = parse(v);
     else if (f==="wd") t.staffNeeded = {0:t.staffNeeded[0],1:+v,2:+v,3:+v,4:+v,5:+v,6:t.staffNeeded[6]};
     else if (f==="we") t.staffNeeded = {0:+v,1:t.staffNeeded[1],2:t.staffNeeded[2],3:t.staffNeeded[3],4:t.staffNeeded[4],5:t.staffNeeded[5],6:+v};
     else if (f==="bw1") t.breakWindowStart = parse(v); else if (f==="bw2") t.breakWindowEnd = parse(v);
+    if (S.entries?.length) { await revalidate(); renderRoster(); }
   }));
 }
 function renderStaff() {
@@ -153,12 +157,13 @@ function renderStaff() {
       <label>Fixed off <select data-st="${s.id}" data-f="off"><option value="">none</option>${DAYS.map((d,i)=>`<option value="${(i+1)%7}" ${s.fixedOffDay===(i+1)%7?"selected":""}>${d}</option>`).join("")}</select></label>
       <label>Max h/wk <input data-st="${s.id}" data-f="maxh" type="number" value="${s.maxHoursPerWeek ?? 45}" style="width:60px"></label>
     </div>`).join("") + `</div>`;
-  document.querySelectorAll("[data-st]").forEach(inp => inp.addEventListener("change", () => {
+  document.querySelectorAll("[data-st]").forEach(inp => inp.addEventListener("change", async () => {
     const s = S.staff.find(x=>x.id===inp.dataset.st); const f=inp.dataset.f, v=inp.value;
     if (f==="home") s.homeShopId = v;
     else if (f==="allowed") s.allowedShopIds = v.split(",").map(x=>x.trim()).filter(Boolean);
     else if (f==="off") s.fixedOffDay = v===""?null:Number(v);
     else if (f==="maxh") s.maxHoursPerWeek = Number(v);
+    if (S.entries?.length) { await revalidate(); renderRoster(); }
   }));
 }
 
@@ -223,6 +228,17 @@ async function generate() {
   S.entries = r.entries; S.warnings = r.warnings; S.ungiven = r.ungivenOffDays;
   renderRoster();
 }
+
+// Re-validate the current (possibly manually edited) roster. Reminders only —
+// never blocks editing or any other function.
+async function revalidate() {
+  const r = await (await fetch("/api/validate", { method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ weekStart: S.weekStart, business: S.business, shops: S.shops,
+      staff: S.staff, offDayRequests: S.offDayRequests, entries: S.entries }) })).json();
+  S.warnings = r.warnings;
+  // flag chips involved in violations
+  for (const e of S.entries) e.ruleWarning = r.warnings.some(w => w.staffId === e.staffId && w.date === e.date);
+}
 async function publish() {
   const r = await (await fetch("/api/publish", { method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({ entries: S.entries }) })).json();
@@ -276,14 +292,19 @@ window.entryMenu = (id) => {
     <button onclick="saveEntry('${id}')">💾 Save</button></div>`;
   dlg.showModal();
 };
-window.saveEntry = (id) => {
+window.saveEntry = async (id) => {
   const e = S.entries.find(x=>x.id===id);
   e.breakStart = Number(document.getElementById("brk").value);
   e.breakEnd = e.breakStart + S.business.mealBreakMinutes;
   e.pinned = document.getElementById("pinn").checked;
-  document.getElementById("dlg").close(); renderRoster();
+  document.getElementById("dlg").close();
+  renderRoster(); await revalidate(); renderRoster();
 };
-window.removeEntry = (id) => { S.entries = S.entries.filter(x=>x.id!==id); document.getElementById("dlg").close(); renderRoster(); };
+window.removeEntry = async (id) => {
+  S.entries = S.entries.filter(x=>x.id!==id);
+  document.getElementById("dlg").close();
+  renderRoster(); await revalidate(); renderRoster();
+};
 window.addTo = async (shopId, templateId, date) => {
   const t = S.shiftTemplates.find(x=>x.id===templateId);
   const cands = await (await fetch("/api/candidates", { method:"POST", headers:{"Content-Type":"application/json"},
@@ -296,12 +317,13 @@ window.addTo = async (shopId, templateId, date) => {
     : `<span class="viol">⛔ ${S.staff.find(s=>s.id===c.staffId)?.name} — ${c.violations.join(", ")}</span>`).join("<br>");
   dlg.showModal();
 };
-window.pickAdd = (staffId, shopId, templateId, date) => {
+window.pickAdd = async (staffId, shopId, templateId, date) => {
   const t = S.shiftTemplates.find(x=>x.id===templateId);
   S.entries.push({ id:"m"+Date.now()+Math.random(), staffId, shopId, shiftTemplateId:templateId, date,
     start:t.start, end:t.end, status:"normal", pinned:true, ruleWarning:false,
     breakStart:t.breakWindowStart, breakEnd:t.breakWindowStart+S.business.mealBreakMinutes });
-  document.getElementById("dlg").close(); renderRoster();
+  document.getElementById("dlg").close();
+  renderRoster(); await revalidate(); renderRoster();
 };
 window.savePicture = () => {
   const canvas = document.createElement("canvas"); const scale = 2, W = 1200;

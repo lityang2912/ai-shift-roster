@@ -13,7 +13,10 @@ import {
   generateRoster,
   buildContext,
   checkAssignment,
+  checkFullRoster,
+  checkCoverage,
   legalBreakStarts,
+  datesOfWeek,
 } from "./src/index";
 import type { GenerateInput, OffDayRequest, RosterEntry } from "./src/types";
 import {
@@ -244,6 +247,23 @@ const server = createServer(async (req, res) => {
       json(res, { ok: true, app });
       return;
     }
+  }
+
+  // Manual-edit validation: check the whole edited roster and return warnings.
+  // Never blocks — the owner decides; the UI just displays these.
+  if (method === "POST" && p === "/api/validate" && user?.role === "owner") {
+    const body = JSON.parse(await readBody(req));
+    const ctx = buildContext(body.business, body.shops, body.staff, body.offDayRequests ?? []);
+    const warnings = checkFullRoster(ctx, body.entries, body.weekStart);
+    for (const shop of body.shops) {
+      for (let i = 0; i < 7; i++) {
+        const date = datesOfWeek(body.weekStart)[i]!;
+        const dayEntries = body.entries.filter((e: RosterEntry) => e.shopId === shop.id && e.date === date);
+        warnings.push(...checkCoverage(dayEntries, date, shop.name, shop.minPeopleInShop));
+      }
+    }
+    json(res, { warnings });
+    return;
   }
 
   // ---------- owner: publish generated roster for staff view ----------
