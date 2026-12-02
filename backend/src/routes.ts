@@ -749,6 +749,20 @@ function requireMinuteSafe(body: any, field: string): number {
   return n;
 }
 
+/** Audit entry for manual (non-AI) owner operations (P3 swap etc.). */
+function recordManualAudit(b: BusinessData, ctx: ApiContext, summary: string, afterEntries: RosterEntryLike[]): void {
+  b.audit.push({
+    id: `audit-manual-${Date.now().toString(36)}-${b.audit.length + 1}`,
+    at: new Date().toISOString(),
+    proposalId: "",
+    summary,
+    beforeEntries: [],
+    beforeRequests: [],
+    afterEntries: afterEntries.map((e) => ({ ...e })),
+  });
+}
+type RosterEntryLike = import("./types").RosterEntry;
+
 /**
  * V11: approved leave applies IMMEDIATELY — the staff's shifts on that date
  * become open (unassigned) slots so replacements can be arranged. It also
@@ -827,6 +841,96 @@ export const replacementRoutes: RouteDef[] = [
       ]);
       const slot = ranked.find((r) => r.shopId === entry.shopId && r.date === entry.date);
       return { entryId, rankedStaffIds: slot?.rankedStaffIds ?? [] };
+    },
+  },
+  {
+    // P3: owner cancels an unanswered replacement request.
+    method: "PATCH", pattern: /^\/api\/replacements\/([^/]+)\/cancel$/, roles: "owner", handler: (ctx, _body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const request = b.replacements.find((r) => r.id === ids[0]);
+      if (!request) throw new ApiError(404, "Replacement request not found");
+      if (request.status !== "pending") throw new ApiError(409, `Request already ${request.status}`);
+      request.status = "cancelled";
+      request.respondedAt = new Date().toISOString();
+      ctx.store.notify(b, { userId: null, staffId: request.staffId, type: "info", message: `Replacement request for ${request.date} was cancelled by the owner.` });
+      for (const u of ctx.store.users.values()) {
+        if (u.businessId === b.id && u.role === "staff" && u.staffId === request.staffId) {
+          ctx.store.notify(b, { userId: u.id, type: "info", message: `The replacement request for ${request.date} was cancelled.` });
+        }
+      }
+      return { request };
+    },
+  },
+  {
+    // P3: manual shift swap — atomic, hard-rule validated, pinned-aware.
+    method: "POST", pattern: /^\/api\/roster\/draft\/swap$/, roles: "owner", handler: (ctx, body) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const entryA = findEntry(b.roster, requireString(body, "entryIdA"));
+      const entryB = findEntry(b.roster, requireString(body, "entryIdB"));
+      if (!entryA || !entryB) throw new ApiError(404, "Roster entry not found");
+      if (entryA.id === entryB.id) throw new ApiError(422, "Cannot swap an entry with itself");
+      if (entryA.pinned || entryB.pinned) {
+        throw new ApiError(409, "Pinned entries cannot be swapped (unpin first — pinning protects shifts from regeneration and swaps)");
+      }
+      if (entryA.staffId === "unassigned" && entryB.staffId === "unassigned") {
+        throw new ApiError(422, "Nothing to swap — both entries are open");
+      }
+      // Validate the swapped pair TOGETHER against the rest of the roster.
+      const rest = b.roster.entries.filter((e) => e.id !== entryA.id && e.id !== entryB.id);
+      const ruleCtx = buildContext(b.roster.business, b.roster.shops, b.roster.staff, b.roster.offDayRequests);
+      const codesA = entryB.staffId === "unassigned" ? [] : checkAssignment(ruleCtx, rest, entryB.staffId, entryA.date, entryA.shopId, { start: entryA.start, end: entryA.end, breakStart: entryA.breakStart, breakEnd: entryA.breakEnd });
+      const codesB = entryA.staffId === "unassigned" ? [] : checkAssignment(ruleCtx, rest, entryA.staffId, entryB.date, entryB.shopId, { start: entryB.start, end: entryB.end, breakStart: entryB.breakStart, breakEnd: entryB.breakEnd });
+      const violations = [...new Set([...codesA, ...codesB])];
+      if (violations.length > 0 && body.force !== true) {
+        throw new ApiError(409, "Swap violates hard rules", { violations, hint: "Send force:true to swap anyway (entries will be pinned + flagged)." });
+      }
+      const force = body.force === true;
+      // Atomic apply: exchange staffIds.
+      const tmp = entryA.staffId;
+      entryA.staffId = entryB.staffId;
+      entryB.staffId = tmp;
+      entryA.changeNote = `⇄ Swapped (manual, ${ctx.user.name})`;
+      entryB.changeNote = `⇄ Swapped (manual, ${ctx.user.name})`;
+      if (force) {
+        entryA.pinned = true; entryA.ruleWarning = true;
+        entryB.pinned = true; entryB.ruleWarning = true;
+      }
+      b.roster.warnings = rescanWarnings(b.roster);
+      recordManualAudit(b, ctx, `Manual swap: ${entryA.id} ⇄ ${entryB.id}`, b.roster.entries);
+      return {
+        entryA, entryB, warnings: b.roster.warnings,
+        forced: force, violations: force ? violations : [],
+      };
+    },
+  },
+  {
+    // P3: owner confirms/corrects an attendance record (verified vs assumed).
+    method: "PATCH", pattern: /^\/api\/attendance\/([^/]+)$/, roles: "owner", handler: (ctx, body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const record = b.attendance.find((r) => r.id === ids[0]);
+      if (!record) throw new ApiError(404, "Attendance record not found");
+      if (body.status !== undefined) {
+        if (!["present", "late", "absent", "on_leave"].includes(body.status)) {
+          throw new ApiError(422, "status must be present | late | absent | on_leave");
+        }
+        record.status = body.status;
+      }
+      if (body.checkIn !== undefined) record.checkIn = optionalString(body, "checkIn");
+      if (body.checkOut !== undefined) record.checkOut = optionalString(body, "checkOut");
+      if (body.note !== undefined) record.note = optionalString(body, "note");
+      // Owner touch = verified. Auto/assumed records carry assumed:true (below).
+      record.assumed = false;
+      record.verifiedAt = new Date().toISOString();
+      record.verifiedBy = ctx.user.name;
+      return { record };
+    },
+  },
+  {
+    // P3: staff off-day request history for the portal (own records only).
+    method: "GET", pattern: /^\/api\/staff-portal\/offdays$/, roles: "staff", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      return { requests: b.roster.offDayRequests.filter((r) => r.staffId === staffId) };
     },
   },
   {
@@ -925,6 +1029,8 @@ export const replacementRoutes: RouteDef[] = [
         checkOut: optionalString(body, "checkOut"),
         status,
         note: optionalString(body, "note"),
+        // Records created via API default to "assumed" until the owner confirms them.
+        assumed: body.assumed !== false,
       };
       b.attendance.push(record);
       return { record };

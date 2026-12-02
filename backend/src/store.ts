@@ -75,6 +75,10 @@ export interface AttendanceRecord {
   checkOut?: string;
   status: AttendanceStatus;
   note?: string;
+  /** P3: true until the owner confirms/corrects the record. */
+  assumed: boolean;
+  verifiedAt?: string;
+  verifiedBy?: string;
 }
 
 export interface Notification {

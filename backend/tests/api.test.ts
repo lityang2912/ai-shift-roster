@@ -490,6 +490,84 @@ describe("AI chat on shared state (owner-only)", () => {
   });
 });
 
+describe("P3: swap, replacement cancel, attendance confirm, staff offday history", () => {
+  let ownerToken: string;
+  let staffToken: string;
+
+  beforeAll(async () => {
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "alice@test.local", password: "password123" } })).body.token;
+    staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
+  });
+
+  it("manual swap validates both assignments together and is atomic", async () => {
+    const draft = await api("GET", "/api/roster/draft", { token: ownerToken });
+    const assigned = draft.body.entries.filter((e: any) => e.staffId !== "unassigned" && !e.pinned);
+    if (assigned.length < 2) return; // need two swappable entries
+    const [a, b] = assigned;
+    const ok = await api("POST", "/api/roster/draft/swap", { token: ownerToken, body: { entryIdA: a.id, entryIdB: b.id } });
+    if (ok.status === 409) {
+      // hard rules blocked the swap — details must be present, roster unchanged
+      expect(ok.body.details?.violations.length).toBeGreaterThan(0);
+      const after = await api("GET", "/api/roster/draft", { token: ownerToken });
+      expect(after.body.entries.find((e: any) => e.id === a.id).staffId).toBe(a.staffId);
+      expect(after.body.entries.find((e: any) => e.id === b.id).staffId).toBe(b.staffId);
+    } else {
+      expect(ok.status).toBe(200);
+      const after = await api("GET", "/api/roster/draft", { token: ownerToken });
+      expect(after.body.entries.find((e: any) => e.id === a.id).staffId).toBe(b.staffId);
+      expect(after.body.entries.find((e: any) => e.id === b.id).staffId).toBe(a.staffId);
+    }
+    // invalid: swap with itself
+    expect((await api("POST", "/api/roster/draft/swap", { token: ownerToken, body: { entryIdA: a.id, entryIdB: a.id } })).status).toBe(422);
+    // staff cannot swap
+    expect((await api("POST", "/api/roster/draft/swap", { token: staffToken, body: { entryIdA: a.id, entryIdB: b.id } })).status).toBe(403);
+  });
+
+  it("swap refuses pinned entries", async () => {
+    const draft = await api("GET", "/api/roster/draft", { token: ownerToken });
+    const pinned = draft.body.entries.find((e: any) => e.pinned);
+    const other = draft.body.entries.find((e: any) => !e.pinned && e.id !== pinned?.id);
+    if (!pinned || !other) return;
+    const r = await api("POST", "/api/roster/draft/swap", { token: ownerToken, body: { entryIdA: pinned.id, entryIdB: other.id } });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/pinned/i);
+  });
+
+  it("replacement cancel works only on pending requests", async () => {
+    const draft = await api("GET", "/api/roster/draft", { token: ownerToken });
+    const open = draft.body.entries.find((e: any) => e.staffId === "unassigned");
+    if (!open) return;
+    const rep = await api("POST", "/api/replacements", { token: ownerToken, body: { entryId: open.id, staffId: benStaffId } });
+    if (rep.status !== 200) return;
+    const cancel = await api("PATCH", `/api/replacements/${rep.body.request.id}/cancel`, { token: ownerToken });
+    expect(cancel.status).toBe(200);
+    expect(cancel.body.request.status).toBe("cancelled");
+    // cancelling again conflicts
+    expect((await api("PATCH", `/api/replacements/${rep.body.request.id}/cancel`, { token: ownerToken })).status).toBe(409);
+    // staff cannot cancel
+    expect((await api("PATCH", `/api/replacements/${rep.body.request.id}/cancel`, { token: staffToken })).status).toBe(403);
+  });
+
+  it("attendance records default to assumed; owner confirm marks verified", async () => {
+    const rec = await api("POST", "/api/attendance", { token: ownerToken, body: { staffId: benStaffId, date: "2026-12-09", status: "present" } });
+    expect(rec.status).toBe(200);
+    expect(rec.body.record.assumed).toBe(true);
+    const patch = await api("PATCH", `/api/attendance/${rec.body.record.id}`, { token: ownerToken, body: { status: "late", checkIn: "09:20" } });
+    expect(patch.status).toBe(200);
+    expect(patch.body.record.assumed).toBe(false);
+    expect(patch.body.record.verifiedBy).toBeTruthy();
+  });
+
+  it("staff portal exposes own off-day request history with outcomes", async () => {
+    const r = await api("GET", "/api/staff-portal/offdays", { token: staffToken });
+    expect(r.status).toBe(200);
+    expect(Array.isArray(r.body.requests)).toBe(true);
+    for (const req of r.body.requests) {
+      expect(req.staffId).toBe(benStaffId);
+    }
+  });
+});
+
 describe("business data isolation", () => {
   it("a second business cannot see or mutate the first business's data", async () => {
     const reg = await api("POST", "/api/auth/register", {
