@@ -91,6 +91,8 @@ export interface OffDayRequest {
   note?: string;
   status: OffDayRequestStatus;
   notGivenReason?: string;
+  /** V11: when not given, the engine-proposed alternative off day (or null). */
+  alternativeDate?: string | null;
 }
 
 export type EntryStatus = "normal" | "on_leave" | "replacement";

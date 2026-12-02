@@ -12,7 +12,8 @@ import { createRosterState, rescanWarnings, findEntry, type RosterState } from "
 import { generateRoster } from "./index";
 import { rankReplacements } from "./chat/proposals";
 import { buildContext, checkAssignment } from "./rules";
-import { datesOfWeek, minutesToHHMM, mondayOf } from "./time";
+import { whatsappRoster } from "./chat/whatsapp";
+import { datesOfWeek, minutesToHHMM, mondayOf, weekdayOf } from "./time";
 import type { OffDayRequest, Shop, ShiftTemplate, Staff } from "./types";
 import {
   cloneRosterState,
@@ -49,7 +50,29 @@ export interface RouteDef {
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 function publicUser(u: User) {
-  return { id: u.id, businessId: u.businessId, role: u.role, name: u.name, email: u.email, staffId: u.staffId };
+  return { id: u.id, businessId: u.businessId, role: u.role, name: u.name, email: u.email, username: u.username, staffId: u.staffId, mustChangePassword: Boolean(u.mustChangePassword) };
+}
+
+/** Business rules used for a fresh (non-demo) business, matching V11 defaults. */
+function defaultBusinessRules(): import("./types").BusinessRules {
+  return {
+    maxHoursPerDay: 8,
+    maxHoursPerWeek: 45,
+    maxSpreadOverHours: 10,
+    breakRequiredAfterHours: 5,
+    mealBreakMinutes: 30,
+    minRestGapHours: 10,
+    restDaysPerWeek: 1,
+    offdayRequestsPerWeek: 1,
+    offdayDeadline: { weekday: 4, time: 23 * 60 + 59 }, // Thu 23:59
+  };
+}
+
+/** ISO Monday of next week — a fresh business starts with an empty next-week draft. */
+function nextMonday(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
+  return d.toISOString().slice(0, 10);
 }
 
 function publicStaff(s: Staff) {
@@ -112,9 +135,14 @@ export const routes: RouteDef[] = [
       const password = requirePassword(body);
       const businessName = requireString(body, "businessName", { max: 120 });
       if (ctx.store.findUserByEmail(email)) throw new ApiError(409, "Email already registered");
-      // New business gets a fresh demo week seeded from the sample data clone.
-      const roster = cloneRosterState(createRosterState(42));
-      const business = ctx.store.createBusiness(businessName, roster, structuredClone(roster.business));
+      // V11: production registration creates an EMPTY business — no sample
+      // staff/branches/roster. Pass demo:true only for sandbox/evaluation.
+      const demo = body.demo === true;
+      const businessRules = structuredClone(demo ? createRosterState(42).business : defaultBusinessRules());
+      const roster: RosterState = demo
+        ? cloneRosterState(createRosterState(42))
+        : { weekStart: nextMonday(), business: structuredClone(businessRules), shops: [], shiftTemplates: [], staff: [], offDayRequests: [], entries: [], warnings: [], seed: 42 };
+      const business = ctx.store.createBusiness(businessName, roster, businessRules);
       const owner = ctx.store.createUser({
         businessId: business.id, role: "owner", name, email, password,
       });
@@ -124,14 +152,37 @@ export const routes: RouteDef[] = [
   },
   {
     method: "POST", pattern: /^\/api\/auth\/login$/, handler: (ctx, body) => {
-      const email = requireEmail(body);
       const password = requireString(body, "password");
+      // Staff accounts log in with a business-scoped username (V11).
+      if (typeof body.username === "string" && body.username.trim() !== "") {
+        if (typeof body.businessId !== "string" || !body.businessId) {
+          throw new ApiError(422, "businessId is required for staff username login");
+        }
+        const user = ctx.store.findUserByUsername(body.businessId, body.username);
+        if (!user || !verifyPassword(password, user.passwordHash)) {
+          throw new ApiError(401, "Invalid username or password");
+        }
+        const session = ctx.store.createSession(user);
+        return { token: session.token, user: publicUser(user), mustChangePassword: Boolean(user.mustChangePassword) };
+      }
+      const email = requireEmail(body);
       const user = ctx.store.findUserByEmail(email);
       if (!user || !verifyPassword(password, user.passwordHash)) {
         throw new ApiError(401, "Invalid email or password");
       }
       const session = ctx.store.createSession(user);
-      return { token: session.token, user: publicUser(user) };
+      return { token: session.token, user: publicUser(user), mustChangePassword: Boolean(user.mustChangePassword) };
+    },
+  },
+  {
+    // Temp-password change flow (V11). Requires the current (temporary) password.
+    method: "POST", pattern: /^\/api\/auth\/change-password$/, roles: ["owner", "staff"], handler: (ctx, body) => {
+      const current = requireString(body, "currentPassword");
+      const next = requirePassword(body, "newPassword");
+      if (!verifyPassword(current, ctx.user.passwordHash)) throw new ApiError(401, "Current password is incorrect");
+      if (next === current) throw new ApiError(422, "New password must differ from the current password");
+      ctx.store.updateUserPassword(ctx.user, next);
+      return { ok: true };
     },
   },
   {
@@ -174,15 +225,22 @@ export const routes: RouteDef[] = [
       };
       b.roster.staff.push(staff);
       // Optional: create a login account for this staff member in the same call.
-      let account: { email: string; tempPassword: string } | undefined;
+      // V11: staff log in with a username; a temp password forces a change on
+      // first login. Email is optional metadata.
+      let account: { username: string; tempPassword: string; email?: string } | undefined;
       if (body.account) {
-        const email = requireEmail(body.account, "email");
-        if (ctx.store.findUserByEmail(email)) throw new ApiError(409, "account.email already registered");
+        const username = requireString(body.account, "username", { max: 40 });
+        if (!/^[a-zA-Z0-9._-]{3,40}$/.test(username)) throw new ApiError(422, "account.username must be 3-40 chars: letters, digits, dot, dash, underscore");
+        if (ctx.store.findUserByUsername(b.id, username)) throw new ApiError(409, "account.username already taken in this business");
+        const email = body.account?.email ? requireEmail(body.account, "email") : undefined;
+        if (email && ctx.store.findUserByEmail(email)) throw new ApiError(409, "account.email already registered");
         const tempPassword = body.account?.password ? requirePassword(body.account, "password") : `sc-${ctx.store.newId("tmp").slice(-10)}`;
         const user = ctx.store.createUser({
-          businessId: b.id, role: "staff", name, email, password: tempPassword, staffId: staff.id,
+          businessId: b.id, role: "staff", name, email: email ?? "", username,
+          mustChangePassword: body.account?.password ? false : true,
+          password: tempPassword, staffId: staff.id,
         });
-        account = { email: user.email, tempPassword };
+        account = { username, tempPassword, email };
       }
       return { staff, account };
     },
@@ -581,8 +639,9 @@ export const routes: RouteDef[] = [
       const weekStart = mondayOf(date);
       const dates = datesOfWeek(weekStart);
       if (!dates.includes(date)) throw new ApiError(422, "date must fall in weekStart's week");
+      // Only live requests consume the weekly allowance; refused/cancelled do not.
       const mineThisWeek = b.roster.offDayRequests.filter(
-        (r) => r.staffId === staffId && dates.includes(r.date) && r.status !== "cancelled",
+        (r) => r.staffId === staffId && dates.includes(r.date) && (r.status === "requested" || r.status === "given"),
       );
       if (mineThisWeek.length >= b.settings.offdayRequestsPerWeek) {
         throw new ApiError(409, `Off-day request limit reached (${b.settings.offdayRequestsPerWeek} per week)`);
@@ -602,6 +661,58 @@ export const routes: RouteDef[] = [
         }
       }
       return { request };
+    },
+  },
+  {
+    // V11: off-day requests are ALLOCATED BY THE ENGINE, not owner-approved.
+    // "Allocate" re-runs the generator with the request treated as a hard rule;
+    // if staffing permits, the request is honoured ("given"). If it cannot be
+    // honoured, the engine's un-give logic records a reason and this endpoint
+    // proposes the next-best alternative date (a day the staff has no shift).
+    method: "POST", pattern: /^\/api\/offdays\/([^/]+)\/allocate$/, roles: "owner", handler: (ctx, body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const req = b.roster.offDayRequests.find((r) => r.id === ids[0]);
+      if (!req) throw new ApiError(404, "Off-day request not found");
+      if (req.status !== "requested") throw new ApiError(409, `Request already ${req.status}`);
+
+      const result = generateRoster({
+        weekStart: b.roster.weekStart,
+        business: b.roster.business,
+        shops: b.roster.shops,
+        shiftTemplates: b.roster.shiftTemplates,
+        staff: b.roster.staff,
+        offDayRequests: b.roster.offDayRequests,
+        pinnedEntries: b.roster.entries.filter((e) => e.pinned),
+        seed: b.roster.seed + 1,
+      });
+      const ungiven = result.ungivenOffDays.find((u) => u.requestId === req.id);
+      // Also treat "the staff still has a shift on the requested date" as not honoured.
+      const stillScheduled = !ungiven && result.entries.some((e) => e.staffId === req.staffId && e.date === req.date);
+
+      b.roster.entries = result.entries;
+      b.roster.warnings = result.warnings;
+      b.roster.seed += 1;
+
+      if (ungiven || stillScheduled) {
+        // Engine could not honour it: record reason + pick an alternative day.
+        req.status = "not_given";
+        req.notGivenReason = ungiven?.reason ?? "Engine could not honour the request without leaving a shift short";
+        const dates = datesOfWeek(b.roster.weekStart);
+        const busy = new Set(result.entries.filter((e) => e.staffId === req.staffId).map((e) => e.date));
+        const fixedOff = requireStaffRecord(b, req.staffId).fixedOffDay;
+        req.alternativeDate = dates.find(
+          (d) => d !== req.date && !busy.has(d) && d !== req.date && weekdayOf(d) !== fixedOff,
+        ) ?? null;
+        ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_denied", message: `Off-day ${req.date} could not be allocated. Alternative: ${req.alternativeDate ?? "none"}.` });
+        return { allocated: false, request: req, warnings: b.roster.warnings };
+      }
+
+      // Honoured: the generated roster already gives the day off. Apply leave
+      // immediately to any pre-existing (pinned) shifts on that date.
+      req.status = "given";
+      applyGivenOffDay(b, req);
+      ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_approved", message: `Off-day ${req.date} allocated.` });
+      return { allocated: true, request: req, warnings: b.roster.warnings };
     },
   },
   {
@@ -640,14 +751,25 @@ function requireMinuteSafe(body: any, field: string): number {
 
 /**
  * V11: approved leave applies IMMEDIATELY — the staff's shifts on that date
- * become open (unassigned) slots so replacements can be arranged.
+ * become open (unassigned) slots so replacements can be arranged. It also
+ * affects the latest PUBLISHED roster: the published copy is re-derived with
+ * the leave applied so staff-facing availability and manpower coverage reflect
+ * it without republishing (the published record is replaced in place).
  */
 function applyGivenOffDay(b: BusinessData, req: OffDayRequest): void {
   for (const e of b.roster.entries) {
     if (e.staffId === req.staffId && e.date === req.date) {
       e.staffId = "unassigned";
-      e.changeNote = `🔄 Open (was ${req.staffId} — leave approved)`;
+      e.changeNote = `🔄 Open (leave approved)`;
     }
+  }
+  const latest = b.published[b.published.length - 1];
+  if (latest && latest.weekStart === req.weekStart) {
+    latest.entries = latest.entries.map((e) =>
+      e.staffId === req.staffId && e.date === req.date
+        ? { ...e, staffId: "unassigned", changeNote: "🔄 Open (leave approved)" }
+        : e,
+    );
   }
 }
 
@@ -756,6 +878,22 @@ export const replacementRoutes: RouteDef[] = [
     },
   },
 
+  {
+    // V11: staff-facing exports render the PUBLISHED roster, never the draft.
+    method: "GET", pattern: /^\/api\/staff-portal\/export\/whatsapp$/, roles: "staff", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const latest = b.published[b.published.length - 1];
+      if (!latest) throw new ApiError(404, "No published roster yet");
+      const fake: RosterState = {
+        ...b.roster,
+        weekStart: latest.weekStart,
+        entries: latest.entries,
+        warnings: latest.warnings,
+      };
+      return { weekStart: latest.weekStart, text: whatsappRoster(fake) };
+    },
+  },
+
   // ══ attendance (owner manages, staff read own) ═══════════════════════════
   {
     method: "GET", pattern: /^\/api\/attendance$/, roles: "owner", handler: (ctx, _body, params) => {
@@ -817,6 +955,51 @@ export const replacementRoutes: RouteDef[] = [
       if (!n) throw new ApiError(404, "Notification not found");
       n.read = true;
       return { notification: n };
+    },
+  },
+
+  // ══ dashboard aggregation (owner) ═════════════════════════════════════════
+  {
+    // Live numbers for the owner dashboard — computed from real state, never fabricated.
+    method: "GET", pattern: /^\/api\/dashboard$/, roles: "owner", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const today = new Date().toISOString().slice(0, 10);
+      const activeStaff = b.roster.staff.filter((s) => s.active && !s.removedAt);
+      const activeBranches = b.roster.shops.filter((s) => !s.removedAt);
+      const todayEntries = b.roster.entries.filter((e) => e.date === today);
+      const scheduledToday = todayEntries.filter((e) => e.staffId !== "unassigned").length;
+      const openSlots = b.roster.entries.filter((e) => e.staffId === "unassigned").length;
+      const shortages = b.roster.warnings.filter(
+        (w) => w.code === "SHORT_STAFFED" || w.code === "COVERAGE_BELOW_MIN",
+      );
+      const pendingLeave = b.roster.offDayRequests.filter((r) => r.status === "requested");
+      const pendingReplacements = b.replacements.filter((r) => r.status === "pending");
+      const upcoming = b.roster.entries
+        .filter((e) => e.date >= today && e.staffId !== "unassigned")
+        .sort((a, x) => a.date.localeCompare(x.date) || a.start - x.start)
+        .slice(0, 8);
+      return {
+        business: { id: b.id, name: b.name, weekStart: b.roster.weekStart },
+        totals: {
+          staff: activeStaff.length,
+          branches: activeBranches.length,
+          scheduledToday,
+          openSlots,
+          shortages: shortages.length,
+          pendingLeave: pendingLeave.length,
+          pendingReplacements: pendingReplacements.length,
+        },
+        rosterStatus: b.published.some((p) => p.weekStart === b.roster.weekStart) ? "published" : "draft",
+        hasDraft: b.roster.entries.length > 0,
+        shortages: shortages.slice(0, 6),
+        pendingLeave: pendingLeave.slice(0, 6),
+        upcoming: upcoming.map((e) => ({
+          entryId: e.id, date: e.date, start: e.start, end: e.end,
+          staffName: b.roster.staff.find((s) => s.id === e.staffId)?.name ?? e.staffId,
+          branchName: b.roster.shops.find((s) => s.id === e.shopId)?.name ?? e.shopId,
+          templateName: b.roster.shiftTemplates.find((t) => t.id === e.shiftTemplateId)?.name ?? e.shiftTemplateId,
+        })),
+      };
     },
   },
 

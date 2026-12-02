@@ -21,6 +21,10 @@ export interface User {
   role: Role;
   name: string;
   email: string;
+  /** Staff accounts log in with a username instead of email (V11). */
+  username?: string;
+  /** True when the account still uses an owner-issued temporary password. */
+  mustChangePassword?: boolean;
   passwordHash: string;
   /** For staff users: link to the Staff record in the scheduling engine. */
   staffId?: string;
@@ -127,6 +131,7 @@ export class InMemoryStore {
   readonly users = new Map<string, User>();
   readonly sessions = new Map<string, Session>();
   private usersByEmail = new Map<string, User>();
+  private usersByUsername = new Map<string, User>();
   private seq = 0;
 
   newId(prefix: string): string {
@@ -138,6 +143,12 @@ export class InMemoryStore {
     return this.usersByEmail.get(email.toLowerCase());
   }
 
+  /** Usernames are unique per business (staff login, V11). */
+  findUserByUsername(businessId: string, username: string): User | undefined {
+    const u = this.usersByUsername.get(`${businessId}:${username.toLowerCase()}`);
+    return u && u.role === "staff" ? u : undefined;
+  }
+
   createUser(input: Omit<User, "id" | "createdAt" | "passwordHash"> & { password: string }): User {
     const user: User = {
       ...input,
@@ -147,7 +158,14 @@ export class InMemoryStore {
     };
     this.users.set(user.id, user);
     this.usersByEmail.set(user.email.toLowerCase(), user);
+    if (user.username) this.usersByUsername.set(`${user.businessId}:${user.username.toLowerCase()}`, user);
     return user;
+  }
+
+  /** Temp-password change flow (V11): rotate the password hash, drop the flag. */
+  updateUserPassword(user: User, newPassword: string, opts: { keepMustChange?: boolean } = {}): void {
+    user.passwordHash = hashPassword(newPassword);
+    if (!opts.keepMustChange) user.mustChangePassword = false;
   }
 
   createSession(user: User): Session {

@@ -10,6 +10,10 @@ import path from "node:path";
 const PORT = 4700 + Math.floor(Math.random() * 200);
 const BASE = `http://localhost:${PORT}`;
 let server: ChildProcess;
+let piaToken: string; // owner of the empty production business
+let benStaffId: string; // linked staff record of the benstaff account
+let benTempPassword: string;
+let bizId: string; // Alice's business id (for staff username login)
 
 async function api(method: string, path: string, opts: { token?: string; body?: any } = {}) {
   const res = await fetch(BASE + path, {
@@ -57,14 +61,27 @@ describe("health", () => {
 });
 
 describe("auth and business registration", () => {
-  it("registers an owner with a new business", async () => {
+  it("registers an owner with a DEMO business (sample data for evaluation)", async () => {
     const r = await api("POST", "/api/auth/register", {
-      body: { name: "Alice Owner", email: "alice@test.local", password: "password123", businessName: "Alice Cafe" },
+      body: { name: "Alice Owner", email: "alice@test.local", password: "password123", businessName: "Alice Cafe", demo: true },
     });
     expect(r.status).toBe(200);
     expect(r.body.token).toBeTruthy();
     expect(r.body.user.role).toBe("owner");
     expect(r.body.business.name).toBe("Alice Cafe");
+    bizId = r.body.business.id;
+  });
+
+  it("production registration creates an EMPTY business (V11)", async () => {
+    const r = await api("POST", "/api/auth/register", {
+      body: { name: "Pia Prod", email: "pia@test.local", password: "password123", businessName: "Pia Biz" },
+    });
+    expect(r.status).toBe(200);
+    piaToken = r.body.token;
+    const branches = await api("GET", "/api/branches", { token: piaToken });
+    expect(branches.body.branches).toHaveLength(0);
+    const staff = await api("GET", "/api/staff", { token: piaToken });
+    expect(staff.body.staff).toHaveLength(0);
   });
 
   it("rejects duplicate email, short passwords and bad emails", async () => {
@@ -92,14 +109,22 @@ describe("role permissions (server-side)", () => {
 
   beforeAll(async () => {
     ownerToken = (await api("POST", "/api/auth/login", { body: { email: "alice@test.local", password: "password123" } })).body.token;
-    // Owner creates a staff account with login credentials.
+    // Owner creates a staff account with a USERNAME login (V11).
     const staffRes = await api("POST", "/api/staff", {
       token: ownerToken,
-      body: { name: "Ben Staff", homeShopId: "shop-a", account: { email: "ben@test.local", password: "staffpass123" } },
+      body: { name: "Ben Staff", homeShopId: "shop-a", account: { username: "benstaff" } },
     });
     expect(staffRes.status).toBe(200);
-    expect(staffRes.body.account.email).toBe("ben@test.local");
-    staffToken = (await api("POST", "/api/auth/login", { body: { email: "ben@test.local", password: "staffpass123" } })).body.token;
+    expect(staffRes.body.account.username).toBe("benstaff");
+    expect(staffRes.body.account.tempPassword).toBeTruthy();
+    const benLogin = await api("POST", "/api/auth/login", {
+      body: { businessId: staffRes.body.staff ? (await api("GET", "/api/auth/me", { token: ownerToken })).body.business.id : "", username: "benstaff", password: staffRes.body.account.tempPassword },
+    });
+    expect(benLogin.status).toBe(200);
+    expect(benLogin.body.mustChangePassword).toBe(true);
+    staffToken = benLogin.body.token;
+    benStaffId = benLogin.body.user.staffId;
+    benTempPassword = staffRes.body.account.tempPassword;
   });
 
   it("staff cannot access owner-only endpoints", async () => {
@@ -131,7 +156,7 @@ describe("staff, branch, template, settings CRUD", () => {
   });
 
   it("creates, updates and removes staff", async () => {
-    const created = await api("POST", "/api/staff", { token: ownerToken, body: { name: "Cara", type: "part_time", homeShopId: "shop-b", maxHoursPerWeek: 20, account: { email: `cara-${Date.now()}@test.local`, password: "carapass123" } } });
+    const created = await api("POST", "/api/staff", { token: ownerToken, body: { name: "Cara", type: "part_time", homeShopId: "shop-b", maxHoursPerWeek: 20, account: { username: `cara-${Date.now()}` } } });
     expect(created.status).toBe(200);
     const id = created.body.staff.id;
     const patched = await api("PATCH", `/api/staff/${id}`, { token: ownerToken, body: { phone: "012-3456789", active: false } });
@@ -177,7 +202,7 @@ describe("roster: generate, pin preservation, manual edit, draft/publish", () =>
 
   beforeAll(async () => {
     ownerToken = (await api("POST", "/api/auth/login", { body: { email: "alice@test.local", password: "password123" } })).body.token;
-    staffToken = (await api("POST", "/api/auth/login", { body: { email: "ben@test.local", password: "staffpass123" } })).body.token;
+    staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
   });
 
   it("generates a draft roster", async () => {
@@ -237,7 +262,7 @@ describe("off-day request → approval → replacement acceptance", () => {
 
   beforeAll(async () => {
     ownerToken = (await api("POST", "/api/auth/login", { body: { email: "alice@test.local", password: "password123" } })).body.token;
-    staffToken = (await api("POST", "/api/auth/login", { body: { email: "ben@test.local", password: "staffpass123" } })).body.token;
+    staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
     const me = await api("GET", "/api/auth/me", { token: staffToken });
     staffStaffId = me.body.user.staffId;
   });
@@ -325,13 +350,86 @@ describe("off-day request → approval → replacement acceptance", () => {
   });
 });
 
+describe("V11 additions", () => {
+  let ownerToken: string;
+  let staffToken: string;
+
+  beforeAll(async () => {
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "alice@test.local", password: "password123" } })).body.token;
+    staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
+  });
+
+  it("temp-password change flow: requires current password, enforces rules", async () => {
+    expect((await api("POST", "/api/auth/change-password", { token: staffToken, body: { currentPassword: "wrong", newPassword: "newpass123" } })).status).toBe(401);
+    const ok = await api("POST", "/api/auth/change-password", { token: staffToken, body: { currentPassword: benTempPassword, newPassword: "bennewpass123" } });
+    expect(ok.status).toBe(200);
+    // old temp password no longer works; new one does
+    expect((await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).status).toBe(401);
+    const relogin = await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: "bennewpass123" } });
+    expect(relogin.status).toBe(200);
+    expect(relogin.body.mustChangePassword).toBe(false);
+    staffToken = relogin.body.token;
+    benTempPassword = "bennewpass123"; // later suites log in with the new password
+  });
+
+  it("off-day allocation is engine-decided with reason + alternative when refused", async () => {
+    // Ensure ben has a shift, then request that day off. The weekly limit may
+    // already be used by an earlier suite — cancel it to make room if needed.
+    const offdays = await api("GET", "/api/offdays", { token: ownerToken });
+    for (const r of offdays.body.requests.filter((x: any) => x.staffId === benStaffId && (x.status === "requested" || x.status === "given"))) {
+      await api("PATCH", `/api/offdays/${r.id}`, { token: ownerToken, body: { status: "cancelled" } });
+    }
+    const draft = await api("GET", "/api/roster/draft", { token: ownerToken });
+    let benEntry = draft.body.entries.find((e: any) => e.staffId === benStaffId);
+    if (!benEntry) {
+      const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: benStaffId, force: true } });
+      benEntry = add.body.entry;
+    }
+    const reqRes = await api("POST", "/api/offdays", { token: staffToken, body: { date: benEntry.date } });
+    expect(reqRes.status).toBe(200);
+    const alloc = await api("POST", `/api/offdays/${reqRes.body.request.id}/allocate`, { token: ownerToken, body: {} });
+    expect(alloc.status).toBe(200);
+    expect(typeof alloc.body.allocated).toBe("boolean");
+    if (!alloc.body.allocated) {
+      expect(alloc.body.request.notGivenReason).toBeTruthy();
+      expect("alternativeDate" in alloc.body.request).toBe(true);
+    } else {
+      // Allocation re-generates the roster; Ben's slot for that date must now
+      // be open (his old entry id may have been replaced by regeneration).
+      const after = await api("GET", "/api/roster/draft", { token: ownerToken });
+      const mine = after.body.entries.filter((e: any) => e.staffId === benStaffId && e.date === benEntry.date);
+      expect(mine).toHaveLength(0);
+    }
+  });
+
+  it("staff-facing WhatsApp export renders the PUBLISHED roster (V11)", async () => {
+    // A publish may already exist from an earlier suite; publishing again just
+    // snapshots the current draft. Either way, staff export must succeed after
+    // a publish and use the published weekStart.
+    await api("POST", "/api/roster/publish", { token: ownerToken, body: {} });
+    const after = await api("GET", "/api/staff-portal/export/whatsapp", { token: staffToken });
+    expect(after.status).toBe(200);
+    expect(typeof after.body.text).toBe("string");
+    expect(after.body.weekStart).toBeTruthy();
+  });
+
+  it("dashboard returns live aggregates only", async () => {
+    const dash = await api("GET", "/api/dashboard", { token: ownerToken });
+    expect(dash.status).toBe(200);
+    expect(dash.body.totals.branches).toBeGreaterThan(0);
+    expect(dash.body.totals.staff).toBeGreaterThan(0);
+    expect(["draft", "published"]).toContain(dash.body.rosterStatus);
+    expect(Array.isArray(dash.body.upcoming)).toBe(true);
+  });
+});
+
 describe("attendance, notifications, audit", () => {
   let ownerToken: string;
   let staffToken: string;
 
   beforeAll(async () => {
     ownerToken = (await api("POST", "/api/auth/login", { body: { email: "alice@test.local", password: "password123" } })).body.token;
-    staffToken = (await api("POST", "/api/auth/login", { body: { email: "ben@test.local", password: "staffpass123" } })).body.token;
+    staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
   });
 
   it("owner records attendance; staff reads own records only", async () => {
@@ -395,7 +493,7 @@ describe("AI chat on shared state (owner-only)", () => {
 describe("business data isolation", () => {
   it("a second business cannot see or mutate the first business's data", async () => {
     const reg = await api("POST", "/api/auth/register", {
-      body: { name: "Oscar Other", email: "oscar@test.local", password: "password123", businessName: "Other Biz" },
+      body: { name: "Oscar Other", email: "oscar@test.local", password: "password123", businessName: "Other Biz", demo: true },
     });
     const otherToken = reg.body.token;
     const staff = await api("GET", "/api/staff", { token: otherToken });
