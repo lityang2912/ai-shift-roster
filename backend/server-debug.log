@@ -1,0 +1,8 @@
+ShiftCover unified backend (P1) → http://localhost:4301
+  auth        : POST /api/auth/register, /api/auth/login (Bearer tokens)
+  scheduling  : /api/roster/*, /api/staff, /api/branches, /api/shift-templates, /api/settings
+  workflow    : /api/offdays, /api/replacements, /api/staff-portal/*, /api/attendance, /api/notifications
+  AI chat     : /api/chat/* (owner-only, shared roster state)
+  NOTE: in-memory state; undo removed; audit log kept; ILMU key stays server-side.
+
+C:\Users\user\.ilmucode\workspace\default\shiftcover-integration\backend>
