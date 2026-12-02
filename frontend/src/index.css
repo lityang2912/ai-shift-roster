@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  /* ShiftCover design tokens — navy/white/light-grey SaaS palette (V11) */
+  --color-navy-50: #eef2f7;
+  --color-navy-100: #d8e1ee;
+  --color-navy-200: #b3c3dc;
+  --color-navy-300: #8ba3c7;
+  --color-navy-400: #5a7aa8;
+  --color-navy-500: #33567f;
+  --color-navy-600: #1f3f63;
+  --color-navy-700: #16304d;
+  --color-navy-800: #102338;
+  --color-navy-900: #0b1727;
+  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  --radius-xl2: 0.875rem;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-slate-100 text-navy-900 font-sans antialiased; }
+
+/* Consistent focus rings for all interactive elements */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  @apply outline-2 outline-offset-1 outline-navy-500;
+}
