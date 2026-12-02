@@ -1,6 +1,5 @@
-// Sample data per §7: week Mon 7 – Sun 13 Dec 2026, 2 shops, 14 staff
-// (8 home A, 6 home B; 3 part-timers max 20 h; some only at their home shop;
-// 2 with fixed off days; 1 student unavailable before 12:00 on weekdays).
+// Sample data: week Mon 7 – Sun 13 Dec 2026, 3 shops, 10 full-time staff
+// (some only at their home shop; 2 with fixed off days; 1 unavailable before 12:00 on weekdays).
 
 import type { BusinessRules, OffDayRequest, Shop, ShiftTemplate, Staff } from "./types";
 
@@ -41,53 +40,49 @@ export const sampleShops: Shop[] = [
     },
     minPeopleInShop: 1,
   },
+  {
+    id: "shop-c",
+    name: "Shop C",
+    colour: "#d97706",
+    openingHours: {
+      0: opening(), 1: opening(), 2: opening(), 3: opening(),
+      4: opening(), 5: opening(), 6: opening(),
+    },
+    minPeopleInShop: 1,
+  },
 ];
 
-export const sampleShiftTemplates: ShiftTemplate[] = [
+// Morning 9:00–15:30 (lunch window 12:00–14:00) · Evening 15:30–22:00 (dinner 16:00–18:00).
+// Shop A needs 2 per shift on weekdays / 3 on weekends; Shop B and C need 2 every day.
+const makeTemplate = (shopId: string, prefix: string, weekendNeeded: number): ShiftTemplate[] => [
   {
-    id: "a-morning",
-    shopId: "shop-a",
+    id: `${prefix}-morning`,
+    shopId,
     name: "Morning",
     start: 540, // 9:00
     end: 930, // 15:30
     breakName: "Lunch",
     breakWindowStart: 720, // 12:00
     breakWindowEnd: 840, // 14:00
-    staffNeeded: { 0: 3, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 3 },
+    staffNeeded: { 0: weekendNeeded, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: weekendNeeded },
   },
   {
-    id: "a-evening",
-    shopId: "shop-a",
+    id: `${prefix}-evening`,
+    shopId,
     name: "Evening",
     start: 930, // 15:30
     end: 1320, // 22:00
     breakName: "Dinner",
     breakWindowStart: 960, // 16:00
     breakWindowEnd: 1080, // 18:00
-    staffNeeded: { 0: 3, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 3 },
+    staffNeeded: { 0: weekendNeeded, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: weekendNeeded },
   },
-  {
-    id: "b-morning",
-    shopId: "shop-b",
-    name: "Morning",
-    start: 540,
-    end: 930,
-    breakName: "Lunch",
-    breakWindowStart: 720,
-    breakWindowEnd: 840,
-    staffNeeded: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
-  },
-  {
-    id: "b-evening",
-    shopId: "shop-b",
-    name: "Evening",
-    start: 930,
-    end: 1320,
-    breakName: "Dinner",
-    breakWindowStart: 960,
-    breakWindowEnd: 1080,
-    staffNeeded: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
-  },
+];
+
+export const sampleShiftTemplates: ShiftTemplate[] = [
+  ...makeTemplate("shop-a", "a", 2),
+  ...makeTemplate("shop-b", "b", 2),
+  ...makeTemplate("shop-c", "c", 2),
 ];
 
 interface StaffSeed {
@@ -95,32 +90,31 @@ interface StaffSeed {
   name: string;
   type: Staff["type"];
   homeShopId: string;
-  bothShops?: boolean;
+  bothShops?: string[];
   fixedOffDay?: number;
-  maxHoursPerWeek?: number;
   unavailableWeekdaysBefore?: { weekday: number; to: number }[];
 }
 
 const seeds: StaffSeed[] = [
-  { id: "ali", name: "Ali", type: "full_time", homeShopId: "shop-a", bothShops: true },
+  { id: "ali", name: "Ali", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b"] },
   { id: "siti", name: "Siti", type: "full_time", homeShopId: "shop-a" },
-  { id: "mei", name: "Mei Ling", type: "full_time", homeShopId: "shop-a", bothShops: true },
+  { id: "mei", name: "Mei Ling", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b"] },
   { id: "kumar", name: "Kumar", type: "full_time", homeShopId: "shop-a" },
-  { id: "ravi", name: "Ravi", type: "part_time", homeShopId: "shop-a", maxHoursPerWeek: 20 },
-  { id: "jenny", name: "Jenny", type: "part_time", homeShopId: "shop-a", maxHoursPerWeek: 20 },
   { id: "tom", name: "Tom", type: "full_time", homeShopId: "shop-a", fixedOffDay: 0 }, // Sunday off
   { id: "nurul", name: "Nurul", type: "full_time", homeShopId: "shop-a", fixedOffDay: 6 }, // Saturday off
-  { id: "hock", name: "Hock Chuan", type: "full_time", homeShopId: "shop-b", bothShops: true },
+  { id: "hock", name: "Hock Chuan", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-b", "shop-c"] },
   { id: "priya", name: "Priya", type: "full_time", homeShopId: "shop-b" },
   { id: "aminah", name: "Aminah", type: "full_time", homeShopId: "shop-b" },
-  { id: "wei", name: "Wei Jian", type: "part_time", homeShopId: "shop-b", maxHoursPerWeek: 20 },
-  { id: "devi", name: "Devi", type: "full_time", homeShopId: "shop-b" },
+  { id: "farah", name: "Farah", type: "full_time", homeShopId: "shop-b" },
+  { id: "devi", name: "Devi", type: "full_time", homeShopId: "shop-c" },
+  { id: "weisong", name: "Wei Song", type: "full_time", homeShopId: "shop-c" },
+  { id: "daniel", name: "Daniel", type: "full_time", homeShopId: "shop-c" },
+  { id: "lin", name: "Lin Dan", type: "full_time", homeShopId: "shop-c", bothShops: ["shop-c", "shop-a"] },
   {
     id: "jian",
     name: "Jian Hao",
-    type: "part_time",
-    homeShopId: "shop-b",
-    maxHoursPerWeek: 20,
+    type: "full_time",
+    homeShopId: "shop-c",
     // Student: unavailable before 12:00 on weekdays.
     unavailableWeekdaysBefore: [{ weekday: 1, to: 720 }, { weekday: 2, to: 720 }, { weekday: 3, to: 720 }, { weekday: 4, to: 720 }, { weekday: 5, to: 720 }],
   },
@@ -132,9 +126,8 @@ export const sampleStaff: Staff[] = seeds.map((s) => ({
   phone: "01x-0000000",
   type: s.type,
   homeShopId: s.homeShopId,
-  allowedShopIds: (s.bothShops ? ["shop-a", "shop-b"] : [s.homeShopId]) as Staff["allowedShopIds"],
+  allowedShopIds: (s.bothShops ?? [s.homeShopId]) as Staff["allowedShopIds"],
   fixedOffDay: (s.fixedOffDay ?? null) as Staff["fixedOffDay"],
-  maxHoursPerWeek: s.maxHoursPerWeek,
   availability: (s.unavailableWeekdaysBefore ?? []).map((u) => ({
     weekday: u.weekday as 0,
     from: 0,
