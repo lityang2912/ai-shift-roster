@@ -128,12 +128,13 @@ export function checkCoverage(
   const warned = new Set<string>();
 
   for (let slot = dayStart; slot < dayEnd; slot += 30) {
+    // Staff without a planned break count as working their whole shift.
     const working = shopDayEntries.filter(
       (e) =>
-        overlap(slot, slot + 30, e.start, e.breakStart ?? e.start) > 0 ||
+        e.breakStart === undefined ||
+        overlap(slot, slot + 30, e.start, e.breakStart) > 0 ||
         (e.breakEnd !== undefined && overlap(slot, slot + 30, e.breakEnd, e.end) > 0),
-    ).length;
-    if (working < minPeopleInShop) {
+    ).length;    if (working < minPeopleInShop) {
       const label = `${minutesToHHMM(slot)}-${minutesToHHMM(slot + 30)}`;
       if (!warned.has(label)) {
         warned.add(label);
