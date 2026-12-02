@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ShiftCover — backend test bench</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #f8fafc; color: #0f172a; }
+  h1 { font-size: 20px; } .note { color: #64748b; font-size: 13px; }
+  .bar { display: flex; gap: 10px; align-items: center; margin: 16px 0; }
+  button { padding: 8px 18px; background: #2563eb; color: #fff; border: 0; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  button:hover { background: #1d4ed8; }
+  input { padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; width: 90px; }
+  .shop { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .shop h2 { font-size: 16px; margin: 0 0 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; }
+  th { background: #f1f5f9; }
+  .warn { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px; margin-bottom: 16px; font-size: 13px; }
+  .warn li { margin: 2px 0; }
+  .ok { color: #16a34a; }
+  .ungiven { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px; margin-bottom: 16px; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>ShiftCover — backend test bench</h1>
+<div class="note">Dev-only UI for testing the roster engine. Not the real frontend — that belongs to the frontend teammate.</div>
+<div class="bar">
+  <button id="gen">Generate roster</button>
+  <label>Seed: <input id="seed" type="number" value="42"></label>
+  <span class="note">(same seed = same roster; change it for "Generate again")</span>
+</div>
+<div id="out"></div>
+
+<script>
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const hhmm = m => String(Math.floor(m/60)).padStart(2,"0") + ":" + String(m%60).padStart(2,"0");
+
+async function generate() {
+  const seed = document.getElementById("seed").value || 42;
+  const res = await fetch(`/api/generate?seed=${seed}`);
+  const r = await res.json();
+  const out = document.getElementById("out");
+
+  let html = `<div class="note">Week ${r.weekStart} · ${r.entries.length} entries · seed ${r.seed}</div>`;
+
+  if (r.warnings.length) {
+    html += `<div class="warn"><b>⚠ Warnings (${r.warnings.length})</b><ul>` +
+      r.warnings.map(w => `<li>[${w.code}] ${w.message}</li>`).join("") + "</ul></div>";
+  } else {
+    html += `<div class="ok">✓ No warnings — all rules satisfied</div><br>`;
+  }
+  if (r.ungivenOffDays.length) {
+    html += `<div class="ungiven"><b>Off-day requests not given</b><ul>` +
+      r.ungivenOffDays.map(u => `<li>${r.staff.find(s=>s.id===u.staffId)?.name}: ${u.reason}</li>`).join("") + "</ul></div>";
+  }
+
+  for (const shop of r.shops) {
+    html += `<div class="shop"><h2 style="color:${shop.colour}">${shop.name}</h2><table><tr><th>Shift</th>` +
+      DAYS.map(d => `<th>${d}</th>`).join("") + "</tr>";
+    for (const t of r.templates.filter(t => t.shopId === shop.id)) {
+      html += `<tr><td><b>${t.name}</b></td>`;
+      for (let i = 0; i < 7; i++) {
+        const date = new Date(r.weekStart); date.setDate(date.getDate() + i);
+        const iso = date.toISOString().slice(0,10);
+        const entries = r.entries.filter(e => e.shiftTemplateId === t.id && e.date === iso);
+        html += `<td>${entries.map(e => {
+          const name = r.staff.find(s => s.id === e.staffId)?.name ?? e.staffId;
+          const br = e.breakStart !== undefined ? ` <span class="note">(${hhmm(e.breakStart)})</span>` : "";
+          const warn = e.ruleWarning ? " ⚠" : "";
+          return name + br + warn;
+        }).join("<br>") || "—"}</td>`;
+      }
+      html += "</tr>";
+    }
+    html += "</table></div>";
+  }
+
+  // hours table
+  html += `<div class="shop"><h2>Weekly hours</h2><table><tr><th>Staff</th><th>Hours</th><th>Shifts</th></tr>`;
+  for (const s of r.staff) {
+    const mine = r.entries.filter(e => e.staffId === s.id);
+    const h = mine.reduce((sum, e) => sum + (e.end - e.start), 0) / 60;
+    html += `<tr><td>${s.name}</td><td>${h.toFixed(1)} / 45 h</td><td>${mine.length}</td></tr>`;
+  }
+  html += "</table></div>";
+  out.innerHTML = html;
+}
+
+document.getElementById("gen").addEventListener("click", generate);
+generate();
+</script>
+</body>
+</html>
