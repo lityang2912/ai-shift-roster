@@ -49,7 +49,7 @@ describe("candidates endpoint (ported from Lityang's serve.ts)", () => {
     });
     if (reg.status !== 200) throw new Error(`register failed: ${reg.status} ${JSON.stringify(reg.body)}`);
     token = reg.body.token;
-    await api("POST", "/api/roster/generate", {}, token);
+    await api("POST", "/api/roster/generate", { token });
   });
 
   it("returns per-staff eligibility for a slot", async () => {
