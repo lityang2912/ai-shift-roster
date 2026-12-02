@@ -11,7 +11,7 @@ import {
 import { api, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
 import {
   addDaysIso, Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field,
-  hhmm, Loading, Modal, Select, useAction, useEffectOnce, useToast,
+  hhmm, Input, Loading, Modal, Select, useAction, useEffectOnce, useToast,
 } from "../ui";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -54,9 +54,16 @@ export function RosterPage() {
   const dates = data ? datesOf(data.weekStart) : [];
 
   // ── actions ──
+  // P4-frontend: keep ungiven off-days + last seed from the generate response
+  // (Lityang's bench surfaces both; the React UI now does too).
+  const [ungiven, setUngiven] = useState<{ staffId: string; date: string; reason: string }[]>([]);
+  const [seed, setSeed] = useState<number | null>(null);
+  const [showHours, setShowHours] = useState(false); // Yicheng's weekly-hours monitor
+
   const doGenerate = () => run(async () => {
     setBusy(true);
-    await api.generate();
+    const r = await api.generate(seed ?? undefined);
+    setUngiven(r.ungivenOffDays ?? []);
     await load();
   }, data?.entries.length ? "Roster regenerated (pinned shifts kept)" : "Roster generated").finally(() => setBusy(false));
 
@@ -130,13 +137,42 @@ export function RosterPage() {
           </Select>
           <Button onClick={() => setAddOpen(true)} variant="secondary"><Plus size={14} /> Add shift</Button>
           <Button onClick={() => setSwapOpen(true)} variant="secondary"><Shuffle size={14} /> Swap</Button>
+          {/* Seed control (Lityang's bench): same seed = same roster */}
+          <Input
+            type="number"
+            value={seed ?? ""}
+            onChange={(e) => setSeed(e.target.value === "" ? null : Number(e.target.value))}
+            placeholder="Seed"
+            title="Same seed reproduces the same roster; change it for an alternative plan"
+            className="w-20"
+          />
           <Button onClick={doGenerate} loading={busy}><RefreshCw size={14} /> {entries.length ? "Regenerate" : "Generate"}</Button>
+          <Button variant="ghost" onClick={() => setShowHours(!showHours)} title="Staff weekly hours monitor">
+            <Clock size={13} /> Hours
+          </Button>
           <Button variant="secondary" onClick={doExport}>WhatsApp export</Button>
           <Button variant="success" onClick={() => setPublishOpen(true)}><Send size={14} /> Publish</Button>
         </div>
       </div>
 
       {showWarnings()}
+
+      {/* Ungiven off-day requests (Lityang's bench, F3) — engine could not honour them */}
+      {ungiven.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <p className="mb-1 font-semibold">Off-day requests not given (engine decision):</p>
+          <ul className="list-inside list-disc space-y-0.5">
+            {ungiven.map((u, i) => (
+              <li key={i}>
+                {staff.find((s) => s.id === u.staffId)?.name ?? u.staffId} — {u.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Weekly hours monitor (Yicheng's console): per-staff hours + shift count */}
+      {showHours && <HoursMonitor entries={entries} staff={staff} />}
 
       {entries.length === 0 ? (
         <EmptyState title="No draft roster yet" hint="Generate the weekly roster from your branches, templates and staff — or add shifts manually."
@@ -501,6 +537,52 @@ function AddEntryModal({ open, onClose, reload, staff, templates, dates, default
   );
 }
 
+// ── Weekly hours monitor (from Yicheng's chat console) ──────────────────────
+function HoursMonitor({ entries, staff }: { entries: RosterEntry[]; staff: Staff[] }) {
+  const rows = staff
+    .map((s) => {
+      const mine = entries.filter((e) => e.staffId === s.id);
+      const hours = mine.reduce((sum, e) => {
+        const breakMin = e.breakStart !== undefined && e.breakEnd !== undefined ? e.breakEnd - e.breakStart : 0;
+        return sum + (e.end - e.start - breakMin) / 60;
+      }, 0);
+      const weekend = mine.filter((e) => [0, 6].includes(new Date(`${e.date}T12:00:00`).getDay())).length;
+      return { name: s.name, hours, shifts: mine.length, weekend, max: s.maxHoursPerWeek };
+    })
+    .sort((a, b) => b.hours - a.hours);
+  const maxScale = Math.max(1, ...rows.map((r) => r.max ?? 45));
+
+  return (
+    <Card title="Weekly hours monitor (draft week)">
+      {rows.length === 0 ? (
+        <p className="text-xs text-slate-400">No staff yet.</p>
+      ) : (
+        <div className="space-y-1.5">
+          {rows.map((r) => {
+            const over = r.max !== undefined && r.hours > r.max;
+            return (
+              <div key={r.name} className="flex items-center gap-2 text-xs">
+                <span className="w-28 truncate font-medium text-navy-700">{r.name}</span>
+                <div className="h-2.5 flex-1 rounded-full bg-slate-100">
+                  <div
+                    className={`h-2.5 rounded-full ${over ? "bg-red-500" : r.hours / maxScale > 0.8 ? "bg-amber-400" : "bg-emerald-500"}`}
+                    style={{ width: `${Math.min(100, (r.hours / maxScale) * 100)}%` }}
+                  />
+                </div>
+                <span className={`w-24 text-right ${over ? "font-semibold text-red-600" : "text-slate-500"}`}>
+                  {r.hours.toFixed(1)}h / {r.shifts} shift{r.shifts === 1 ? "" : "s"}
+                </span>
+                <span className="w-24 text-slate-400">{r.weekend} weekend</span>
+                {over && <Badge tone="red">over limit</Badge>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 // ── Swap modal (P3) ──────────────────────────────────────────────────────────
 function SwapModal({ open, onClose, reload, entries, staff }: {
   open: boolean; onClose: () => void; reload: () => Promise<void>;
@@ -573,3 +655,4 @@ function SwapModal({ open, onClose, reload, entries, staff }: {
     </Modal>
   );
 }
+

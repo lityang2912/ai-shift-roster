@@ -121,6 +121,24 @@ export function AiAssistantPage() {
             )}
           </div>
           {error && <div className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>}
+          {/* Quick-command chips (Yicheng's console): always visible above input.
+              Query chips send immediately; action chips fill the template. */}
+          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-3 pt-2">
+            {[
+              { label: "Show weekly hours", cmd: "Show each staff member's weekly hours", send: true },
+              { label: "Who is free Friday?", cmd: "Who is available to work this Friday?", send: true },
+              { label: "Remove a shift", cmd: "Remove ", send: false },
+              { label: "Swap shifts", cmd: "Swap ", send: false },
+              { label: "Grant leave", cmd: "Grant leave for ", send: false },
+            ].map((c) => (
+              <button key={c.label}
+                onClick={() => (c.send ? send(c.cmd) : setInput(c.cmd))}
+                disabled={sending}
+                className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] text-sky-700 transition-colors hover:bg-sky-100 disabled:opacity-50">
+                {c.label}
+              </button>
+            ))}
+          </div>
           <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
             <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. Remove Ali's Monday shift / 把Ali的早班换成晚班" />
             <Button type="submit" loading={sending} disabled={!input.trim()}><Send size={14} /> Send</Button>
