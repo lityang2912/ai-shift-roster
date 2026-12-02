@@ -11,6 +11,7 @@ import type {
 } from "../types";
 import type { ChatAction, ChatProposal, ProposalIssue, ProposalValidation } from "./types";
 import { buildContext, checkAssignment, breakIsLegal, legalBreakStarts } from "../rules";
+import { planBreaks } from "../breaks";
 import { scoreCandidate } from "../fairness";
 import { minutesToHHMM, weekdayOf } from "../time";
 import { findEntry, makeEntryId, rescanWarnings, type RosterState } from "./rosterStore";
@@ -85,6 +86,12 @@ export function resolveIntents(state: RosterState, intents: unknown): ResolveRes
             breakStart: optionalMinute(intent["breakStart"]),
             breakEnd: optionalMinute(intent["breakEnd"]),
           });
+          break;
+        }
+        case "apply_leave": {
+          const staffId = requiredId(state.staff.map((s) => s.id), intent["staffId"], "staffId");
+          const date = requiredDate(intent["date"]);
+          actions.push({ type: "apply_leave", staffId, date, reason: intent["reason"] ? String(intent["reason"]) : undefined });
           break;
         }
         case "approve_leave":
@@ -201,6 +208,17 @@ export function validateActions(state: RosterState, actions: ChatAction[]): Prop
         }
         break;
       }
+      case "apply_leave": {
+        const shiftsThatDay = draft.filter((e) => e.staffId === action.staffId && e.date === action.date);
+        if (shiftsThatDay.length > 0) {
+          softWarnings.push(
+            `Leave granted for ${action.staffId} on ${action.date} removes ${shiftsThatDay.length} shift(s) — replacement suggestions are ranked by fairness.`,
+          );
+        } else {
+          softWarnings.push(`${action.staffId} has no shift on ${action.date}; leave recorded only.`);
+        }
+        break;
+      }
       case "approve_leave": {
         const req = state.offDayRequests.find((r) => r.id === action.requestId)!;
         const shiftsThatDay = draft.filter((e) => e.staffId === req.staffId && e.date === req.date);
@@ -269,21 +287,30 @@ function placementsFor(action: ChatAction, draft: RosterEntry[]): Placement[] {
     const a = draft.find((e) => e.id === action.entryIdA);
     const b = draft.find((e) => e.id === action.entryIdB);
     const out: Placement[] = [];
-    if (a) out.push({ entry: a, staffId: a.staffId, date: a.date, shopId: a.shopId, templateId: a.shiftTemplateId, start: a.start, end: a.end });
-    if (b) out.push({ entry: b, staffId: b.staffId, date: b.date, shopId: b.shopId, templateId: b.shiftTemplateId, start: b.start, end: b.end });
+    if (a) out.push({ entry: a, staffId: a.staffId, date: a.date, shopId: a.shopId, templateId: a.shiftTemplateId, start: a.start, end: a.end, breakStart: a.breakStart, breakEnd: a.breakEnd });
+    if (b) out.push({ entry: b, staffId: b.staffId, date: b.date, shopId: b.shopId, templateId: b.shiftTemplateId, start: b.start, end: b.end, breakStart: b.breakStart, breakEnd: b.breakEnd });
     return out;
   }
   return [];
 }
 
+/** Off-day requests as they would look after the last simulate() call. */
+let draftOffDayRequests: OffDayRequest[] = [];
+
 /**
  * Build the would-be roster without touching the live state. Entries created
  * by "add" get a "proposed-" id prefix so validation can find them.
+ * Returns the draft entries plus the post-simulation offDayRequests (copied,
+ * so trial runs never mutate the live leave records).
  */
-export function simulate(state: RosterState, actions: ChatAction[], issues: ProposalIssue[]): RosterEntry[] {
+export function simulate(
+  state: RosterState,
+  actions: ChatAction[],
+  issues: ProposalIssue[],
+): RosterEntry[] {
   const draft = state.entries.map((e) => ({ ...e }));
+  draftOffDayRequests = state.offDayRequests.map((r) => ({ ...r }));
   const templateById = new Map(state.shiftTemplates.map((t) => [t.id, t]));
-
   for (const action of actions) {
     switch (action.type) {
       case "remove": {
@@ -355,8 +382,24 @@ export function simulate(state: RosterState, actions: ChatAction[], issues: Prop
         }
         break;
       }
+      case "apply_leave": {
+        // Owner-granted leave: record an auto-approved request and drop the
+        // staff's shift on that date (replacement ranked by fairness later).
+        draftOffDayRequests.push({
+          id: `leave-${makeEntryId()}`,
+          staffId: action.staffId,
+          weekStart: state.weekStart,
+          date: action.date,
+          note: action.reason ? `Granted via AI chat: ${action.reason}` : "Granted via AI chat",
+          status: "given",
+        });
+        for (let i = draft.length - 1; i >= 0; i--) {
+          if (draft[i]!.staffId === action.staffId && draft[i]!.date === action.date) draft.splice(i, 1);
+        }
+        break;
+      }
       case "approve_leave": {
-        const req = state.offDayRequests.find((r) => r.id === action.requestId);
+        const req = draftOffDayRequests.find((r) => r.id === action.requestId);
         if (req) {
           req.status = "given";
           for (let i = draft.length - 1; i >= 0; i--) {
@@ -366,7 +409,7 @@ export function simulate(state: RosterState, actions: ChatAction[], issues: Prop
         break;
       }
       case "deny_leave": {
-        const req = state.offDayRequests.find((r) => r.id === action.requestId);
+        const req = draftOffDayRequests.find((r) => r.id === action.requestId);
         if (req) req.status = "not_given";
         break;
       }
@@ -465,6 +508,57 @@ export function createProposal(
 }
 
 /**
+ * Inherit breaks: a replacement entry (same shop/template/date as a shift the
+ * proposal removed) takes over the removed shift's break if the removed shift
+ * had one and it is still legal for the same template.
+ */
+function inheritBreaksForReplacements(state: RosterState, proposal: ChatProposal): void {
+  const removedKeys = new Set<string>();
+  for (const a of proposal.actions) {
+    if (a.type !== "remove") continue;
+    const removed = state.entries.find((e) => e.id === a.entryId);
+    if (!removed) continue;
+    removedKeys.add(`${removed.shopId}|${removed.shiftTemplateId}|${removed.date}`);
+    if (removed.breakStart === undefined || removed.breakEnd === undefined) continue;
+    const replacement = state.entries.find(
+      (e) =>
+        e.id.startsWith("proposed-") &&
+        `${e.shopId}|${e.shiftTemplateId}|${e.date}` === `${removed.shopId}|${removed.shiftTemplateId}|${removed.date}`,
+    );
+    if (replacement) {
+      replacement.breakStart = removed.breakStart;
+      replacement.breakEnd = removed.breakEnd;
+    }
+  }
+}
+
+/** Plan legal breaks for every proposed entry that still has none. */
+function planBreaksForNewEntries(state: RosterState, proposal: ChatProposal): void {
+  const templates = new Map(state.shiftTemplates.map((t) => [t.id, t]));
+  const proposedIds = new Set(
+    proposal.actions
+      .filter((a) => a.type === "add")
+      .map(() => "proposed-"),
+  );
+  void proposedIds;
+  const newEntries = state.entries.filter((e) => e.id.startsWith("proposed-") && e.breakStart === undefined);
+  // Group by shop+date like the generator does, so coverage-aware break
+  // placement accounts for the whole shop-day.
+  const groups = new Map<string, RosterEntry[]>();
+  for (const e of state.entries) {
+    const key = `${e.shopId}|${e.date}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(e);
+  }
+  for (const e of newEntries) {
+    const shop = state.shops.find((s) => s.id === e.shopId);
+    if (!shop) continue;
+    const group = groups.get(`${e.shopId}|${e.date}`)!;
+    planBreaks(group, templates, state.business, shop.minPeopleInShop);
+  }
+}
+
+/**
  * Fill the proposal's unassigned "add" slot with the owner's chosen staff.
  * Re-validates against the hard rules first — the owner's pick still cannot
  * break rule 1/3/4/5/6. Mutates proposal.actions in place. Throws when the
@@ -509,6 +603,10 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
     throw new Error("Proposal is blocked by hard rules and cannot be applied");
   }
   state.entries = simulate(state, proposal.actions, []).map((e) => ({ ...e }));
+  // Replacement shifts inherit the removed shift's break when it is still
+  // legal for the same template; everything else gets planBreaks().
+  inheritBreaksForReplacements(state, proposal);
+  planBreaksForNewEntries(state, proposal);
   // Open "add" slots the owner confirmed without picking a person stay as
   // replacement placeholders awaiting assignment.
   const hasOpenAdd = proposal.actions.some((a) => a.type === "add" && !a.staffId);
@@ -521,16 +619,9 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
         : e,
     );
   }
-  for (const action of proposal.actions) {
-    if (action.type === "approve_leave") {
-      const req = state.offDayRequests.find((r) => r.id === action.requestId);
-      if (req) req.status = "given";
-    }
-    if (action.type === "deny_leave") {
-      const req = state.offDayRequests.find((r) => r.id === action.requestId);
-      if (req) req.status = "not_given";
-    }
-  }
+  // simulate() already applied approve/deny/apply_leave to the draft requests
+  // copy — commit that copy as the new live leave state.
+  state.offDayRequests = draftOffDayRequests.map((r) => ({ ...r }));
   // Re-scan soft warnings on the new roster.
   state.warnings = rescanWarnings(state);
   proposal.status = "applied";

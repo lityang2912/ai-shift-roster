@@ -174,3 +174,68 @@ describe("replacement ranking & selectedStaffId", () => {
     expect(() => assignStaffToProposal(state, proposal, otherShiftSameDay.staffId)).toThrow(/DOUBLE_BOOKED|hard rules/i);
   });
 });
+
+describe("apply_leave intent & break planning", () => {
+  it("apply_leave records the leave, removes the shift, and suggests ranked replacements", () => {
+    const state = createRosterState();
+    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-a")!;
+    const actions: ChatAction[] = [{ type: "apply_leave", staffId: entry.staffId, date: entry.date, reason: "MC" }];
+    const validation = validateActions(state, actions);
+    expect(validation.status).toBe("warning"); // soft warning only
+    expect(state.offDayRequests.find((r) => r.staffId === entry.staffId && r.date === entry.date)).toBeUndefined();
+
+    const proposal = {
+      id: "p-leave", createdAt: new Date().toISOString(), summary: "grant MC",
+      actions, validation, status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    expect(state.entries.some((e) => e.staffId === entry.staffId && e.date === entry.date)).toBe(false);
+    const req = state.offDayRequests.find((r) => r.staffId === entry.staffId && r.date === entry.date);
+    expect(req?.status).toBe("given");
+  });
+
+  it("replacement entries get a planned legal break (never empty on a >5h shift)", () => {
+    const state = createRosterState();
+    // Evening shifts are 6.5h → must have a break after apply.
+    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-a" && e.shiftTemplateId === "a-evening")!;
+    const actions: ChatAction[] = [
+      { type: "remove", entryId: entry.id },
+      { type: "add", shopId: entry.shopId, shiftTemplateId: entry.shiftTemplateId, date: entry.date },
+    ];
+    const proposal = {
+      id: "p-break", createdAt: new Date().toISOString(), summary: "replace with break",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    const replacement = state.entries.find(
+      (e) => e.id.startsWith("proposed-") && e.shiftTemplateId === "a-evening" && e.date === "2026-12-11",
+    )!;
+    expect(replacement.breakStart).toBeDefined();
+    expect(replacement.breakEnd).toBeDefined();
+    // break must sit inside the template window 16:00-18:00 and be 30 min
+    expect(replacement.breakStart).toBeGreaterThanOrEqual(960);
+    expect(replacement.breakEnd).toBeLessThanOrEqual(1080);
+    expect(replacement.breakEnd! - replacement.breakStart!).toBe(30);
+  });
+
+  it("replacement inherits the removed shift's break time", () => {
+    const state = createRosterState();
+    const entry = state.entries.find(
+      (e) => e.date === "2026-12-11" && e.shiftTemplateId === "a-evening" && e.breakStart !== undefined,
+    )!;
+    const originalBreak = entry.breakStart!;
+    const actions: ChatAction[] = [
+      { type: "remove", entryId: entry.id },
+      { type: "add", shopId: entry.shopId, shiftTemplateId: entry.shiftTemplateId, date: entry.date },
+    ];
+    const proposal = {
+      id: "p-inherit", createdAt: new Date().toISOString(), summary: "inherit break",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    const replacement = state.entries.find(
+      (e) => e.id.startsWith("proposed-") && e.shiftTemplateId === "a-evening" && e.date === "2026-12-11",
+    )!;
+    expect(replacement.breakStart).toBe(originalBreak);
+  });
+});

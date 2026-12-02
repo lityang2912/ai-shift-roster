@@ -12,6 +12,8 @@ export type ChatAction =
   | { type: "remove"; entryId: string }
   | { type: "add"; shopId: ShopId; shiftTemplateId: ShiftTemplateId; date: string; staffId?: StaffId }
   | { type: "change_break"; entryId: string; breakStart?: number | null; breakEnd?: number | null }
+  /** Owner-granted leave ("Ali 明天拿 MC"): one staff, one date. */
+  | { type: "apply_leave"; staffId: StaffId; date: string; reason?: string }
   | { type: "approve_leave"; requestId: string } // approved leave → suggests ranked replacements
   | { type: "deny_leave"; requestId: string };
 
@@ -51,6 +53,8 @@ export interface ChatResponse {
   /** Ranked replacement candidates for open shifts (fairness-ordered). */
   suggestions?: ReplacementSuggestion[];
   roster?: RosterSnapshot;
+  /** WhatsApp-formatted weekly roster, when the owner asked for an export. */
+  whatsappText?: string;
 }
 
 export interface ReplacementSuggestion {

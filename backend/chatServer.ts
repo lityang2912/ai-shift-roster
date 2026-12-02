@@ -26,6 +26,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { handleChatMessage } from "./src/chat/chatService";
 import { applyProposal, assignStaffToProposal } from "./src/chat/proposals";
 import { createRosterState, rescanWarnings, type RosterState } from "./src/chat/rosterStore";
+import { whatsappRoster } from "./src/chat/whatsapp";
 import type { ChatProposal, ChatResponse, RosterSnapshot } from "./src/chat/types";
 import { loadIlmuConfig } from "./src/chat/ilmu";
 
@@ -138,6 +139,13 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/chat/proposals") {
       sendJson(res, 200, { proposals: [...proposals.values()] });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/chat/export/whatsapp") {
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.statusCode = 200;
+      res.end(whatsappRoster(state));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/chat/meta") {

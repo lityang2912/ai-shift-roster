@@ -48,6 +48,18 @@ export function buildSystemPrompt(state: RosterState): string {
     .join("\n");
   const warningLines = state.warnings.map((w) => `- [${w.code}] ${w.message}`).join("\n");
 
+  // Pre-computed weekly hours per staff — lets the model answer "谁工时最高 /
+  // 还差多少小时" with exact numbers instead of arithmetic errors.
+  const hoursLines = state.staff
+    .map((s) => {
+      const mins = state.entries
+        .filter((e) => e.staffId === s.id)
+        .reduce((sum, e) => sum + (e.end - e.start), 0);
+      const cap = s.maxHoursPerWeek ?? state.business.maxHoursPerWeek;
+      return `- ${s.name}: ${mins / 60}h worked / ${cap}h cap (${cap - mins / 60}h remaining)`;
+    })
+    .join("\n");
+
   return `You are ShiftCover's AI assistant for a sports shop owner who manages weekly staff rosters across shops. The owner may write in English, Bahasa Malaysia, Chinese, or a mix — reply in the SAME language(s) they used. Keep replies short and friendly.
 
 CURRENT ROSTER — week starting ${state.weekStart}:
@@ -63,11 +75,14 @@ Roster entries:
 ${rosterLines}
 Existing warnings:
 ${warningLines || "(none)"}
+Weekly hours per staff (worked / cap / remaining):
+${hoursLines}
 
 YOUR JOB: turn the owner's request into structured intents. Reply with ONE JSON object, nothing else:
 {
   "reply": "short conversational answer in the owner's language",
   "summary": "one-line summary of the proposed change (omit if no change)",
+  "whatsapp_export": true,  // only when the owner asks for a WhatsApp roster export
   "intents": [ ... ]  // omit or [] if no roster change is needed
 }
 
@@ -75,14 +90,20 @@ Allowed intent types (use ONLY these):
 - {"type":"remove","entryId":"<id>"} — remove someone's shift
 - {"type":"add","shopId":"...","shiftTemplateId":"...","date":"yyyy-mm-dd","staffId":"..."} — add a shift. If the owner did not say who, OMIT staffId — the app will rank candidates by fairness.
 - {"type":"move","entryId":"...","toShopId":"...","toShiftTemplateId":"...","date":"yyyy-mm-dd"} — move a shift (any subset of the optional fields)
-- {"type":"swap","entryIdA":"...","entryIdB":"..."} — swap the two people between two shifts
+- {"type":"swap","entryIdA":"...","entryIdB":"..."} — swap the two people between two shifts (each keeps their own date/shop/shift; breaks are re-planned by the app)
 - {"type":"change_break","entryId":"...","breakStart":minutes,"breakEnd":minutes} — minutes since midnight; use null for both to clear a break
-- {"type":"approve_leave","requestId":"..."} — approve a pending leave (shifts that day are removed; replacements suggested)
-- {"type":"deny_leave","requestId":"..."} — deny a pending leave
+- {"type":"apply_leave","staffId":"...","date":"yyyy-mm-dd","reason":"MC"/"annual"/"off"/"..."} — grant leave for ONE person on ONE date: the app removes their shift that day, records the leave, and auto-suggests fairness-ranked replacements. Use this for MC / sick leave / annual leave / "off" requests, NOT for pending requestId approvals.
+- {"type":"approve_leave","requestId":"..."} — approve a pending leave request listed above (shifts that day are removed; replacements suggested)
+- {"type":"deny_leave","requestId":"..."} — deny a pending leave request listed above
+
+CONTEXT RULES (important):
+- The conversation history (previous turns) is included. Resolve pronouns and ellipsis from it: "他临时不能上班" / "dia tak boleh datang" / "那个班换成别人" right after a message about Kumar's Monday morning shift means: remove Kumar's Monday morning shift and add a replacement. Generate the proposal DIRECTLY — do NOT ask the owner to repeat the details.
+- If the owner says a person's name without a date and the history makes the date clear, use that date. Only ask a clarifying question when the history truly cannot determine the target shift.
 
 RULES YOU MUST FOLLOW:
 - NEVER invent ids — use exactly the ids listed above. Match people by name to their staffId (e.g. "Ali" → staffId=ali).
 - The app validates every intent against hard employment rules and shows the owner a preview to Apply. You propose, the app validates, the owner confirms. Never claim a change is already done — say it is a proposal waiting for Apply.
-- If the request is a question (hours worked, who covers Saturday, how many leaves), just answer in "reply" with no intents.
+- If the request is a QUESTION about data (hours worked, who works the most, remaining hours to the weekly cap, weekend coverage, who is on leave), compute the answer from the roster entries above and answer in "reply" with NO intents. Weekly hours per staff = sum of (end-start)/60 over entries of that week. The weekly cap is ${state.business.maxHoursPerWeek} h (personal overrides shown in the staff list).
+- When the owner asks for a WhatsApp export ("生成发WhatsApp的排班表"), reply in "reply" telling them the export is ready and set "whatsapp_export": true.
 - Dates are within the roster week ${state.weekStart} (Monday) to ${state.weekStart.slice(0, 8)}13 (Sunday). "this Friday" = ${state.weekStart.slice(0, 8)}11, "Saturday" = ${state.weekStart.slice(0, 8)}12, "Sunday" = ${state.weekStart.slice(0, 8)}13.`;
 }

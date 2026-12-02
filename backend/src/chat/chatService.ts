@@ -3,6 +3,7 @@
 
 import { ilmuChat, parseJsonReply } from "./ilmu";
 import { buildSystemPrompt } from "./prompt";
+import { whatsappRoster } from "./whatsapp";
 import {
   createProposal,
   rankReplacements,
@@ -15,6 +16,7 @@ import type { ChatHistoryTurn, ChatResponse } from "./types";
 interface IlmuReply {
   reply: string;
   summary?: string;
+  whatsapp_export?: boolean;
   intents?: unknown[];
 }
 
@@ -23,10 +25,13 @@ export async function handleChatMessage(
   message: string,
   history: ChatHistoryTurn[] = [],
 ): Promise<ChatResponse> {
+  // Keep the last 10 turns (user + assistant) so pronouns and follow-ups like
+  // "他临时不能上班" resolve against the previous exchange.
+  const recent = history.slice(-10);
   const ilmu = await ilmuChat(
     [
       { role: "system", content: buildSystemPrompt(state) },
-      ...history.slice(-8).map((turn) => ({ role: turn.role, content: turn.content })),
+      ...recent.map((turn) => ({ role: turn.role, content: turn.content })),
       { role: "user", content: message },
     ],
     { jsonMode: true, temperature: 0.2 },
@@ -43,6 +48,17 @@ export async function handleChatMessage(
   }
 
   const intents = Array.isArray(parsed.intents) ? parsed.intents : [];
+
+  // WhatsApp export request → attach the current roster as WhatsApp text.
+  if (parsed.whatsapp_export) {
+    return {
+      reply:
+        (parsed.reply ?? "Here is the WhatsApp roster.") +
+        "\n\n(Tip: the full export is also available at GET /api/chat/export/whatsapp or the \"Copy WhatsApp Roster\" button.)",
+      whatsappText: whatsappRoster(state),
+    };
+  }
+
   if (intents.length === 0) {
     return { reply: parsed.reply ?? "OK." };
   }

@@ -43,7 +43,7 @@
 </style>
 </head>
 <body>
-<header>🛒 <b>ShiftCover</b> · AI Roster Chat Console &nbsp;|&nbsp; <span id="weekLabel"></span></header>
+<header>🛒 <b>ShiftCover</b> · AI Roster Chat Console &nbsp;|&nbsp; <span id="weekLabel"></span> &nbsp;|&nbsp; <button id="waBtn" onclick="copyWhatsApp()" style="background:#25d366;color:#fff;border:0;border-radius:6px;padding:4px 12px;cursor:pointer;font-size:12.5px">📲 Copy WhatsApp Roster</button></header>
 <main>
   <div id="rosterPane"><h2>Current roster</h2><div id="roster">Loading…</div><h2>Warnings</h2><div id="warnBox"></div></div>
   <div id="chatPane">
@@ -58,6 +58,7 @@ const MINS = (m) => `${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).
 const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 let staffNames = {}, shopNames = {}, shopColours = {};
 let lastProposal = null;
+let chatHistory = []; // [{role, content}] — sent with every message for multi-turn memory
 
 async function refreshRoster() {
   const r = await (await fetch("/api/chat/roster")).json();
@@ -171,11 +172,21 @@ async function send() {
   addBubble("user", msg);
   const btn = $("send"); btn.disabled = true;
   try {
-    const res = await fetch("/api/chat", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ message: msg }) });
+    const res = await fetch("/api/chat", { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ message: msg, history: chatHistory }) });
     const data = await res.json();
     if (!res.ok) { addBubble("bot", "Error " + res.status + ": " + (data.error ?? "unknown")); }
     else {
       addBubble("bot", data.reply ?? "(no reply)");
+      // remember the exchange so follow-ups like "他临时不能上班" keep context
+      chatHistory.push({ role: "user", content: msg });
+      chatHistory.push({ role: "assistant", content: data.reply ?? "" });
+      if (chatHistory.length > 20) chatHistory = chatHistory.slice(-20);
+      if (data.whatsappText) {
+        await navigator.clipboard.writeText(data.whatsappText).catch(()=>{});
+        const div = addBubble("bot", "📲 WhatsApp roster copied to clipboard:\n\n" + data.whatsappText);
+        div.style.whiteSpace = "pre-wrap";
+      }
       if (data.proposal) proposalCard(data.proposal, data.suggestions);
       else lastProposal = null;
     }
@@ -183,19 +194,16 @@ async function send() {
   btn.disabled = false;
 }
 
+async function copyWhatsApp() {
+  const text = await (await fetch("/api/chat/export/whatsapp")).text();
+  await navigator.clipboard.writeText(text).catch(()=>{});
+  const div = addBubble("bot", "📲 WhatsApp roster copied to clipboard:\n\n" + text);
+  div.style.whiteSpace = "pre-wrap";
+}
+
 async function init() {
-  const roster = await (await fetch("/api/chat/roster")).json();
-  for (const e of roster.entries) {
-    const sid = e.staffId;
-    // staff names arrive from chat endpoint context; fall back to id
-    staffNames[sid] ??= sid;
-  }
-  // Fetch staff/shop display names from a proposals-free source:
-  const meta = await (await fetch("/api/chat/roster")).json();
-  // The roster endpoint returns ids only; names come from the server demo data —
-  // fetch once via the health-provided map:
-  const names = await (await fetch("/api/chat/meta")).json();
-  staffNames = names.staff; shopNames = names.shops; shopColours = names.colours ?? {};
+  const meta = await (await fetch("/api/chat/meta")).json();
+  staffNames = meta.staff; shopNames = meta.shops; shopColours = meta.colours ?? {};
   refreshRoster();
   addBubble("bot", "👋 您好！Hai! Hello! 我是 ShiftCover AI 助手。请用中文 / Bahasa Malaysia / English 告诉我要怎么调整排班。");
 }
