@@ -2,314 +2,92 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>ShiftCover — owner console (dev bench)</title>
+<title>ShiftCover — backend test bench</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 20px; background: #f1f5f9; color: #0f172a; }
-  h1 { font-size: 20px; margin: 0; } h2 { font-size: 15px; margin: 0 0 10px; }
-  .note { color: #64748b; font-size: 12px; }
-  section { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-  label { font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
-  input, select { padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
-  button { padding: 7px 16px; background: #2563eb; color: #fff; border: 0; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #f8fafc; color: #0f172a; }
+  h1 { font-size: 20px; } .note { color: #64748b; font-size: 13px; }
+  .bar { display: flex; gap: 10px; align-items: center; margin: 16px 0; }
+  button { padding: 8px 18px; background: #2563eb; color: #fff; border: 0; border-radius: 8px; cursor: pointer; font-size: 14px; }
   button:hover { background: #1d4ed8; }
-  button.secondary { background: #64748b; } button.danger { background: #dc2626; }
-  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
-  th, td { border: 1px solid #e2e8f0; padding: 5px 7px; text-align: left; vertical-align: top; }
+  input { padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; width: 90px; }
+  .shop { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .shop h2 { font-size: 16px; margin: 0 0 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; }
   th { background: #f1f5f9; }
-  .chip { display: inline-block; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 2px 6px; margin: 1px; font-size: 12px; cursor: pointer; }
-  .chip:hover { background: #dbeafe; }
-  .chip .br { color: #d97706; font-size: 11px; }
-  .warn { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px; font-size: 12.5px; }
-  .ok { color: #16a34a; font-size: 13px; }
-  .ungiven { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px; font-size: 12.5px; }
-  dialog { border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; width: 420px; }
-  .viol { color: #dc2626; font-size: 12px; }
-  .rowbtns { display: flex; gap: 6px; margin-top: 8px; }
+  .warn { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px; margin-bottom: 16px; font-size: 13px; }
+  .warn li { margin: 2px 0; }
+  .ok { color: #16a34a; }
+  .ungiven { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px; margin-bottom: 16px; font-size: 13px; }
 </style>
 </head>
 <body>
-<h1>ShiftCover — owner console <span class="note">(dev bench · backend slice)</span></h1>
-<div class="note">Owner-side flow: settings → generate → manual edit → save as picture. Staff/leave features belong to the staff teammate.</div>
-
-<section>
-  <h2>⚙ Business rules</h2>
-  <div class="grid" id="bizRules"></div>
-</section>
-
-<section>
-  <h2>🏪 Shops & shift templates</h2>
-  <div id="shopsBox"></div>
-</section>
-
-<section>
-  <h2>👥 Staff</h2>
-  <div id="staffBox"></div>
-</section>
-
-<section>
-  <div class="bar">
-    <h2 style="margin:0">📅 Roster — week of <span id="weekLabel"></span></h2>
-    <span style="flex:1"></span>
-    <label>Seed <input id="seed" type="number" value="42" style="width:70px"></label>
-    <button id="genBtn">⚡ Generate</button>
-    <button id="picBtn" class="secondary" disabled>📸 Save as picture</button>
-    <button id="resetBtn" class="danger">Reset all</button>
-  </div>
-  <div id="rosterOut" style="margin-top:10px"></div>
-</section>
-
-<dialog id="dlg">
-  <h2 id="dlgTitle"></h2>
-  <div id="dlgBody"></div>
-  <div class="rowbtns"><button id="dlgClose" class="secondary">Close</button></div>
-</dialog>
+<h1>ShiftCover — backend test bench</h1>
+<div class="note">Dev-only UI for testing the roster engine. Not the real frontend — that belongs to the frontend teammate.</div>
+<div class="bar">
+  <button id="gen">Generate roster</button>
+  <label>Seed: <input id="seed" type="number" value="42"></label>
+  <span class="note">(same seed = same roster; change it for "Generate again")</span>
+</div>
+<div id="out"></div>
 
 <script>
-const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const hhmm = m => String(Math.floor(m/60)).padStart(2,"0") + ":" + String(m%60).padStart(2,"0");
-const parse = s => { const [h,m] = s.split(":").map(Number); return h*60+m; };
-let S = null; // full state: business, shops, templates, staff, requests, entries
 
-async function init() {
-  S = await (await fetch("/api/defaults")).json();
-  document.getElementById("weekLabel").textContent = S.weekStart;
-  renderBiz(); renderShops(); renderStaff();
-  await generate();
-}
-
-// ---------- Settings ----------
-const BIZ_FIELDS = [
-  ["maxHoursPerDay","Max hours / day"],["maxHoursPerWeek","Max hours / week"],
-  ["maxSpreadOverHours","Max spread-over (h)"],["breakRequiredAfterHours","Break after (h work)"],
-  ["mealBreakMinutes","Meal break (min)"],["minRestGapHours","Min rest gap (h)"],
-  ["restDaysPerWeek","Rest days / week"],["offdayRequestsPerWeek","Off-day reqs / week"],
-];
-function renderBiz() {
-  document.getElementById("bizRules").innerHTML = BIZ_FIELDS.map(([k,label]) =>
-    `<label>${label}<input data-biz="${k}" type="number" value="${S.business[k]}"></label>`).join("");
-  document.querySelectorAll("[data-biz]").forEach(inp =>
-    inp.addEventListener("change", () => S.business[inp.dataset.biz] = Number(inp.value)));
-}
-
-function renderShops() {
-  document.getElementById("shopsBox").innerHTML = S.shops.map((shop, si) => {
-    const tmpl = S.shiftTemplates.filter(t => t.shopId === shop.id);
-    return `<details ${si===0?"open":""}><summary><b>${shop.name}</b> (min pax in shop: <input data-shopmin="${shop.id}" type="number" min="1" value="${shop.minPeopleInShop}" style="width:40px">)</summary>
-      <div class="grid" style="margin:8px 0">${tmpl.map((t,ti) => `
-        <div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px">
-          <b>${t.name}</b>
-          <label>Start <input data-t="${t.id}" data-f="start" type="time" value="${hhmm(t.start)}"></label>
-          <label>End <input data-t="${t.id}" data-f="end" type="time" value="${hhmm(t.end)}"></label>
-          <label>Needed per day (wkday) <input data-t="${t.id}" data-f="wd" type="number" min="0" max="6" value="${t.staffNeeded[1]}"></label>
-          <label>Needed (weekend) <input data-t="${t.id}" data-f="we" type="number" min="0" max="6" value="${t.staffNeeded[6]}"></label>
-          <label>Break window <span class="note">${t.breakName}</span>
-            <input data-t="${t.id}" data-f="bw1" type="time" value="${hhmm(t.breakWindowStart)}">
-            <input data-t="${t.id}" data-f="bw2" type="time" value="${hhmm(t.breakWindowEnd)}"></label>
-        </div>`).join("")}</div></details>`;
-  }).join("");
-  document.querySelectorAll("[data-shopmin]").forEach(inp =>
-    inp.addEventListener("change", () => S.shops.find(s=>s.id===inp.dataset.shopmin).minPeopleInShop = Number(inp.value)));
-  document.querySelectorAll("[data-t]").forEach(inp => {
-    inp.addEventListener("change", () => {
-      const t = S.shiftTemplates.find(x=>x.id===inp.dataset.t);
-      const f = inp.dataset.f, v = inp.value;
-      if (f==="start") t.start = parse(v);
-      else if (f==="end") t.end = parse(v);
-      else if (f==="wd") t.staffNeeded = {0:t.staffNeeded[0],1:+v,2:+v,3:+v,4:+v,5:+v,6:t.staffNeeded[6]};
-      else if (f==="we") t.staffNeeded = {0:+v,1:t.staffNeeded[1],2:t.staffNeeded[2],3:t.staffNeeded[3],4:t.staffNeeded[4],5:t.staffNeeded[5],6:+v};
-      else if (f==="bw1") t.breakWindowStart = parse(v);
-      else if (f==="bw2") t.breakWindowEnd = parse(v);
-    });
-  });
-}
-
-function renderStaff() {
-  document.getElementById("staffBox").innerHTML = `<div class="grid">` + S.staff.map(s => `
-    <div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px">
-      <b>${s.name}</b> <span class="note">${s.type==="full_time"?"FT":"PT"}</span>
-      <label>Home shop <select data-st="${s.id}" data-f="home">
-        ${S.shops.map(sh=>`<option value="${sh.id}" ${sh.id===s.homeShopId?"selected":""}>${sh.name}</option>`).join("")}</select></label>
-      <label>Can work at <span class="note">(comma-sep shop ids)</span>
-        <input data-st="${s.id}" data-f="allowed" value="${s.allowedShopIds.join(",")}"></label>
-      <label>Fixed off day
-        <select data-st="${s.id}" data-f="off">
-          <option value="">none</option>
-          ${DAYS.map((d,i)=>`<option value="${(i+1)%7}" ${s.fixedOffDay===(i+1)%7?"selected":""}>${d}</option>`).join("")}
-        </select></label>
-      <label>Max h/week <input data-st="${s.id}" data-f="maxh" type="number" value="${s.maxHoursPerWeek ?? 45}" style="width:60px"></label>
-    </div>`).join("") + `</div>`;
-  document.querySelectorAll("[data-st]").forEach(inp => {
-    inp.addEventListener("change", () => {
-      const s = S.staff.find(x=>x.id===inp.dataset.st);
-      const f = inp.dataset.f, v = inp.value;
-      if (f==="home") s.homeShopId = v;
-      else if (f==="allowed") s.allowedShopIds = v.split(",").map(x=>x.trim()).filter(Boolean);
-      else if (f==="off") s.fixedOffDay = v==="" ? null : Number(v);
-      else if (f==="maxh") s.maxHoursPerWeek = Number(v);
-    });
-  });
-}
-
-// ---------- Generate ----------
 async function generate() {
-  const seed = Number(document.getElementById("seed").value) || 42;
-  const res = await fetch("/api/generate", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ weekStart: S.weekStart, business: S.business, shops: S.shops,
-      shiftTemplates: S.shiftTemplates, staff: S.staff, offDayRequests: S.offDayRequests, seed }) });
+  const seed = document.getElementById("seed").value || 42;
+  const res = await fetch(`/api/generate?seed=${seed}`);
   const r = await res.json();
-  S.entries = r.entries; S.warnings = r.warnings; S.ungiven = r.ungivenOffDays;
-  renderRoster();
-}
+  const out = document.getElementById("out");
 
-// ---------- Roster rendering + manual edit ----------
-function renderRoster() {
-  const out = document.getElementById("rosterOut");
-  document.getElementById("picBtn").disabled = !S.entries?.length;
-  let html = "";
-  if (S.warnings?.length) {
-    html += `<div class="warn"><b>⚠ ${S.warnings.length} warning(s)</b><ul>` +
-      S.warnings.map(w=>`<li>[${w.code}] ${w.message}</li>`).join("") + `</ul></div>`;
-  } else html += `<div class="ok">✓ No warnings — all rules satisfied</div><br>`;
-  if (S.ungiven?.length) {
+  let html = `<div class="note">Week ${r.weekStart} · ${r.entries.length} entries · seed ${r.seed}</div>`;
+
+  if (r.warnings.length) {
+    html += `<div class="warn"><b>⚠ Warnings (${r.warnings.length})</b><ul>` +
+      r.warnings.map(w => `<li>[${w.code}] ${w.message}</li>`).join("") + "</ul></div>";
+  } else {
+    html += `<div class="ok">✓ No warnings — all rules satisfied</div><br>`;
+  }
+  if (r.ungivenOffDays.length) {
     html += `<div class="ungiven"><b>Off-day requests not given</b><ul>` +
-      S.ungiven.map(u=>`<li>${S.staff.find(s=>s.id===u.staffId)?.name}: ${u.reason}</li>`).join("") + `</ul></div>`;
+      r.ungivenOffDays.map(u => `<li>${r.staff.find(s=>s.id===u.staffId)?.name}: ${u.reason}</li>`).join("") + "</ul></div>";
   }
-  for (const shop of S.shops) {
-    html += `<div style="margin-bottom:14px"><b style="color:${shop.colour}">${shop.name}</b>
-      <table><tr><th>Shift</th>${DAYS.map(d=>`<th>${d}</th>`).join("")}</tr>`;
-    for (const t of S.shiftTemplates.filter(t=>t.shopId===shop.id)) {
-      html += `<tr><td><b>${t.name}</b><br><span class="note">${hhmm(t.start)}–${hhmm(t.end)} · need ${t.staffNeeded[1]}/${t.staffNeeded[6]}</span></td>`;
-      for (let i=0;i<7;i++) {
-        const iso = isoAdd(S.weekStart, i);
-        const cell = S.entries.filter(e=>e.shiftTemplateId===t.id && e.date===iso);
-        const needed = [0,6].includes(i%7===0?(new Date(iso).getDay()):new Date(iso).getDay()) ? t.staffNeeded[new Date(iso).getDay()] : 0;
-        html += `<td data-cell="${shop.id}|${t.id}|${iso}" style="min-width:110px">` +
-          cell.map(e=>chipHtml(e)).join("") +
-          `<div class="chip" style="background:#f8fafc;border-style:dashed" onclick="addTo('${shop.id}','${t.id}','${iso}')">+ add</div></td>`;
+
+  for (const shop of r.shops) {
+    html += `<div class="shop"><h2 style="color:${shop.colour}">${shop.name}</h2><table><tr><th>Shift</th>` +
+      DAYS.map(d => `<th>${d}</th>`).join("") + "</tr>";
+    for (const t of r.templates.filter(t => t.shopId === shop.id)) {
+      html += `<tr><td><b>${t.name}</b></td>`;
+      for (let i = 0; i < 7; i++) {
+        const date = new Date(r.weekStart); date.setDate(date.getDate() + i);
+        const iso = date.toISOString().slice(0,10);
+        const entries = r.entries.filter(e => e.shiftTemplateId === t.id && e.date === iso);
+        html += `<td>${entries.map(e => {
+          const name = r.staff.find(s => s.id === e.staffId)?.name ?? e.staffId;
+          const br = e.breakStart !== undefined ? ` <span class="note">(${hhmm(e.breakStart)})</span>` : "";
+          const warn = e.ruleWarning ? " ⚠" : "";
+          return name + br + warn;
+        }).join("<br>") || "—"}</td>`;
       }
-      html += `</tr>`;
+      html += "</tr>";
     }
-    html += `</table></div>`;
+    html += "</table></div>";
   }
-  // hours
-  html += `<table><tr><th>Staff</th><th>Hours</th><th>Days</th><th>Pinned</th></tr>`;
-  for (const s of S.staff) {
-    const mine = S.entries.filter(e=>e.staffId===s.id);
-    const h = mine.reduce((sum,e)=>sum+(e.end-e.start),0)/60;
-    const cap = s.maxHoursPerWeek ?? S.business.maxHoursPerWeek;
-    html += `<tr><td>${s.name}${h>cap?` <span class="viol">over cap!</span>`:""}</td>
-      <td>${h.toFixed(1)} / ${cap} h</td><td>${new Set(mine.map(e=>e.date)).size}</td>
-      <td>${mine.filter(e=>e.pinned).length}</td></tr>`;
+
+  // hours table
+  html += `<div class="shop"><h2>Weekly hours</h2><table><tr><th>Staff</th><th>Hours</th><th>Shifts</th></tr>`;
+  for (const s of r.staff) {
+    const mine = r.entries.filter(e => e.staffId === s.id);
+    const h = mine.reduce((sum, e) => sum + (e.end - e.start), 0) / 60;
+    html += `<tr><td>${s.name}</td><td>${h.toFixed(1)} / 45 h</td><td>${mine.length}</td></tr>`;
   }
-  html += `</table>`;
+  html += "</table></div>";
   out.innerHTML = html;
 }
-function chipHtml(e) {
-  const name = S.staff.find(s=>s.id===e.staffId)?.name ?? e.staffId;
-  return `<span class="chip" onclick="entryMenu('${e.id}')" title="click to edit/remove">
-    ${name}${e.breakStart!==undefined?` <span class="br">☕${hhmm(e.breakStart)}</span>`:""}${e.pinned?" 📌":""}${e.ruleWarning?" ⚠":""}</span>`;
-}
-window.isoAdd = (ws,i) => { const d = new Date(ws); d.setDate(d.getDate()+i); return d.toISOString().slice(0,10); };
 
-// ---------- Entry actions (manual edit) ----------
-window.entryMenu = (id) => {
-  const e = S.entries.find(x=>x.id===id); if (!e) return;
-  const dlg = document.getElementById("dlg"), body = document.getElementById("dlgBody");
-  document.getElementById("dlgTitle").textContent = `${S.staff.find(s=>s.id===e.staffId)?.name} — ${e.date} ${hhmm(e.start)}–${hhmm(e.end)}`;
-  const breakOpts = [];
-  for (let t=e.start; t+30<=e.end; t+=30) breakOpts.push(t);
-  body.innerHTML = `
-    <label>Break time <select id="brk">${breakOpts.map(t=>`<option value="${t}" ${t===e.breakStart?"selected":""}>${hhmm(t)}</option>`).join("")}</select></label>
-    <label style="margin-top:8px"><input type="checkbox" id="pinn" ${e.pinned?"checked":""}> 📌 Pinned (kept on regenerate)</label>
-    <div class="rowbtns">
-      <button onclick="removeEntry('${id}')">🗑 Remove (re-checks coverage)</button>
-      <button onclick="saveEntry('${id}')">💾 Save break/pin</button>
-    </div>`;
-  dlg.showModal();
-};
-window.saveEntry = (id) => {
-  const e = S.entries.find(x=>x.id===id);
-  e.breakStart = Number(document.getElementById("brk").value);
-  e.breakEnd = e.breakStart + S.business.mealBreakMinutes;
-  e.pinned = document.getElementById("pinn").checked;
-  document.getElementById("dlg").close(); recheck(); renderRoster();
-};
-window.removeEntry = (id) => {
-  S.entries = S.entries.filter(x=>x.id!==id);
-  document.getElementById("dlg").close(); recheck(); renderRoster();
-};
-window.addTo = async (shopId, templateId, date) => {
-  const t = S.shiftTemplates.find(x=>x.id===templateId);
-  const res = await fetch("/api/candidates", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ business:S.business, shops:S.shops, staff:S.staff,
-      offDayRequests:S.offDayRequests, existing:S.entries, date, shopId, start:t.start, end:t.end }) });
-  const cands = await res.json();
-  const dlg = document.getElementById("dlg"), body = document.getElementById("dlgBody");
-  document.getElementById("dlgTitle").textContent = `Add to ${t.name} — ${date}`;
-  body.innerHTML = cands.map(c => c.violations.length===0
-    ? `<div class="chip" onclick="pickAdd('${c.staffId}','${shopId}','${templateId}','${date}')">✅ ${S.staff.find(s=>s.id===c.staffId)?.name}</div>`
-    : `<div title="${c.violations.join(", ")}"><span class="viol">⛔ ${S.staff.find(s=>s.id===c.staffId)?.name} — ${c.violations.join(", ")}</span></div>`
-  ).join("<br>");
-  dlg.showModal();
-};
-window.pickAdd = (staffId, shopId, templateId, date) => {
-  const t = S.shiftTemplates.find(x=>x.id===templateId);
-  S.entries.push({ id:"m"+Date.now(), staffId, shopId, shiftTemplateId:templateId, date,
-    start:t.start, end:t.end, status:"normal", pinned:true, ruleWarning:false,
-    breakStart:t.breakWindowStart, breakEnd:t.breakWindowStart+S.business.mealBreakMinutes });
-  document.getElementById("dlg").close(); recheck(); renderRoster();
-};
-
-// Re-run coverage + break checks locally after any edit (cheap, no server needed
-// for display purposes; generate re-validates everything).
-function recheck() { /* kept minimal: warnings refresh on next generate */ }
-
-// ---------- Save as picture ----------
-document.getElementById("picBtn").addEventListener("click", () => {
-  const out = document.getElementById("rosterOut");
-  const canvas = document.createElement("canvas");
-  const scale = 2, W = 1200;
-  canvas.width = W*scale; canvas.height = 1600*scale;
-  const ctx = canvas.getContext("2d");
-  ctx.scale(scale, scale);
-  ctx.fillStyle = "#fff"; ctx.fillRect(0,0,W,1600);
-  ctx.fillStyle = "#0f172a"; ctx.font = "bold 26px sans-serif";
-  ctx.fillText(`Roster ${S.weekStart}`, 30, 50);
-  ctx.font = "12px sans-serif"; ctx.fillStyle = "#64748b";
-  ctx.fillText(`Updated ${new Date().toLocaleString()} · ShiftCover`, 30, 72);
-  let y = 110;
-  for (const shop of S.shops) {
-    ctx.fillStyle = shop.colour; ctx.font = "bold 20px sans-serif";
-    ctx.fillText(shop.name, 30, y); y += 14;
-    ctx.font = "13px sans-serif"; ctx.fillStyle = "#0f172a";
-    const colW = (W-60)/8;
-    ctx.font = "bold 12px sans-serif";
-    DAYS.forEach((d,i)=>ctx.fillText(d, 30+colW*(i+1), y));
-    y += 18;
-    for (const t of S.shiftTemplates.filter(t=>t.shopId===shop.id)) {
-      ctx.fillStyle = "#0f172a"; ctx.font = "bold 13px sans-serif";
-      ctx.fillText(t.name, 30, y);
-      for (let i=0;i<7;i++) {
-        const iso = isoAdd(S.weekStart,i);
-        const names = S.entries.filter(e=>e.shiftTemplateId===t.id && e.date===iso)
-          .map(e=>{const s=S.staff.find(x=>x.id===e.staffId);return s?s.name+(e.breakStart!==undefined?` ☕${hhmm(e.breakStart)}`:""):"";});
-        ctx.font = "12px sans-serif"; ctx.fillStyle = "#334155";
-        let yy = y;
-        for (const n of names) { ctx.fillText(n, 30+colW*(i+1), yy); yy += 15; }
-      }
-      y += 22 + Math.max(...S.shops.map(()=>0), 34);
-    }
-    y += 24;
-  }
-  const a = document.createElement("a");
-  a.download = `roster-${S.weekStart}.png`; a.href = canvas.toDataURL("image/png"); a.click();
-});
-
-document.getElementById("genBtn").addEventListener("click", generate);
-document.getElementById("resetBtn").addEventListener("click", () => location.reload());
-init();
+document.getElementById("gen").addEventListener("click", generate);
+generate();
 </script>
 </body>
 </html>
