@@ -318,6 +318,8 @@ export const api = {
     POST<ChatResponse>("/api/chat", { message, history }),
   applyProposal: (proposalId: string, selectedStaffId?: string) => POST<{ reply: string; openSlots?: { entryId: string; date: string }[]; roster?: { entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/apply`, { proposalId, selectedStaffId }),
   rejectProposal: (proposalId: string) => POST<{ reply: string }>(`/api/chat/reject`, { proposalId }),
+  undoLastProposal: () => POST<{ reply: string; roster?: { weekStart: string; entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/undo`, {}),
+  resetRoster: () => POST<{ reply: string; roster?: { weekStart: string; entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/reset`, {}),
   chatHealth: () => GET<{ ok: boolean; ilmu: { configured: boolean; model: string }; pendingProposals: number }>("/api/chat/health"),
 
   // exports

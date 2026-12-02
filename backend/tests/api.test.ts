@@ -452,10 +452,13 @@ describe("attendance, notifications, audit", () => {
     expect(after.body.notifications.find((n: any) => n.id === first.id).read).toBe(true);
   });
 
-  it("audit log is retained and undo does not exist (V11)", async () => {
+  it("audit log is retained and undo endpoint responds (V11 + undo added)", async () => {
     const audit = await api("GET", "/api/audit", { token: ownerToken });
     expect(audit.status).toBe(200);
-    expect((await api("POST", "/api/chat/undo", { token: ownerToken, body: {} })).status).toBe(404);
+    // Undo either reverts the last AI apply (200) or reports nothing to undo
+    // (409). It must never 404 — the endpoint is part of the contract now.
+    const undo = await api("POST", "/api/chat/undo", { token: ownerToken, body: {} });
+    expect([200, 409]).toContain(undo.status);
   });
 });
 

@@ -7,8 +7,8 @@
 // explicit POST /api/chat/apply with the proposalId. Undo is not exposed.
 
 import { handleChatMessage } from "./chat/chatService";
-import { applyProposal, assignStaffToProposal } from "./chat/proposals";
-import { rescanWarnings } from "./chat/rosterStore";
+import { applyProposal, assignStaffToProposal, undoLastProposal, auditLog } from "./chat/proposals";
+import { createRosterState, rescanWarnings } from "./chat/rosterStore";
 import { whatsappRoster } from "./chat/whatsapp";
 import { loadIlmuConfig } from "./chat/ilmu";
 import type { ChatProposal, ChatResponse } from "./chat/types";
@@ -59,6 +59,49 @@ export const chatRoutes = [
         openSlots,
         roster: { weekStart: b.roster.weekStart, entries: b.roster.entries, warnings: rescanWarnings(b.roster) },
       };
+    },
+  },
+  {
+    // Undo the most recent AI-applied proposal (chat or manual edits applied
+    // after it are NOT rolled back — each business only reverts the last chat
+    // apply recorded in its audit trail).
+    method: "POST", pattern: /^\/api\/chat\/undo$/, roles: ["owner"], handler: (ctx: ApiContext) => {
+      const b = findBusiness(ctx);
+      const last = b.audit.filter((a) => a.proposalId && !a.proposalId.startsWith("audit-manual")).pop();
+      if (!last) throw new ApiError(409, "Nothing to undo");
+      // applyProposal stores the true pre-apply snapshot on the proposal.
+      const proposal = proposals.get(last.proposalId);
+      const before = proposal?.beforeEntries;
+      if (!before || before.length === 0 && b.roster.entries.length > 0) {
+        // Snapshot lost (server restarted) — fall back to the module-level log.
+        const undone = undoLastProposal(b.roster);
+        if (!undone) throw new ApiError(409, "Nothing to undo");
+        syncAuditFromModuleLog(b);
+        return { reply: `Undid: ${undone.summary}`, roster: rosterSnapshot(b) };
+      }
+      b.roster.entries = before.map((e) => ({ ...e }));
+      b.roster.warnings = rescanWarnings(b.roster);
+      // Also revert the leave records captured on the proposal snapshot.
+      restoreLeaveRecords(b, proposal!);
+      last.afterEntries = b.roster.entries.map((e) => ({ ...e }));
+      return { reply: `Undid: ${last.summary}`, roster: rosterSnapshot(b) };
+    },
+  },
+  {
+    // Regenerate the demo week for this business (demo/seed button).
+    method: "POST", pattern: /^\/api\/chat\/reset$/, roles: ["owner"], handler: (ctx: ApiContext) => {
+      const b = findBusiness(ctx);
+      const fresh = createRosterState(42);
+      // Keep the business identity (staff/shops may have been customised in
+      // settings); only reset the schedule + warnings + leave requests.
+      b.roster.entries = fresh.entries;
+      b.roster.warnings = fresh.warnings;
+      b.roster.offDayRequests = fresh.offDayRequests;
+      b.roster.seed = fresh.seed;
+      proposals.clear();
+      b.audit.length = 0;
+      auditLog.length = 0;
+      return { reply: "Roster reset to the generated demo week.", roster: rosterSnapshot(b) };
     },
   },
   {
@@ -116,4 +159,45 @@ function recordAudit(b: BusinessData, proposal: ChatProposal): void {
     beforeRequests: [],
     afterEntries: b.roster.entries.map((e) => ({ ...e })),
   });
+}
+
+function rosterSnapshot(b: BusinessData) {
+  return {
+    weekStart: b.roster.weekStart,
+    entries: b.roster.entries,
+    warnings: rescanWarnings(b.roster),
+  };
+}
+
+/**
+ * After a module-level undo, copy the module auditLog's per-business slice
+ * back into the business audit trail so both stay consistent.
+ */
+function syncAuditFromModuleLog(b: BusinessData): void {
+  const ours = auditLog.filter((a) => b.audit.some((x) => x.proposalId === a.proposalId));
+  b.audit = ours.map((a) => ({ ...a }));
+}
+
+/**
+ * Restore the leave records as they were before the proposal was applied.
+ * applyProposal snapshots only entries, so we reconstruct: drop leave requests
+ * this proposal created and re-status the ones it approved/denied.
+ */
+function restoreLeaveRecords(b: BusinessData, proposal: ChatProposal): void {
+  for (const action of proposal.actions) {
+    if (action.type === "apply_leave") {
+      const idx = b.roster.offDayRequests.findIndex(
+        (r) => r.staffId === action.staffId && r.date === action.date && r.note?.includes("AI chat"),
+      );
+      if (idx >= 0) b.roster.offDayRequests.splice(idx, 1);
+    }
+    if (action.type === "approve_leave") {
+      const req = b.roster.offDayRequests.find((r) => r.id === action.requestId);
+      if (req) req.status = "requested";
+    }
+    if (action.type === "deny_leave") {
+      const req = b.roster.offDayRequests.find((r) => r.id === action.requestId);
+      if (req) req.status = "requested";
+    }
+  }
 }

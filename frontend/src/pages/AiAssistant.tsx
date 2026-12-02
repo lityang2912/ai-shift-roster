@@ -1,10 +1,11 @@
 // AI Assistant — chat interface over Yicheng's AI module (owner-only).
 // Workflow: owner instruction → AI interpretation → backend validation →
-// proposal preview → owner confirmation → apply. No undo (audit log retained).
+// proposal preview (+ fairness-ranked replacement picker) → owner confirmation
+// → apply. Undo reverts the last AI-applied proposal via the audit trail.
 
 import { useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowRight, Check, CircleHelp, Send, Sparkles, X,
+  AlertTriangle, ArrowRight, Check, CircleHelp, RotateCcw, Send, Sparkles, X,
 } from "lucide-react";
 import { api, type ChatProposal } from "../api";
 import { useAuth } from "../auth";
@@ -17,12 +18,13 @@ interface Turn {
   role: "user" | "assistant";
   content: string;
   proposal?: ChatProposal;
-  suggestions?: { shopId: string; date: string; rankedStaffIds: string[] }[];
+  suggestions?: { shopId: string; shiftTemplateId: string; date: string; rankedStaffIds: string[] }[];
   whatsappText?: string;
 }
 
 const EXAMPLES = [
-  "Remove Ali's Monday shift",
+  "Who has the highest working hours this week?",
+  "Nurul cannot work on Friday, find a replacement",
   "Swap Siti's Saturday shift with Mei's Sunday shift",
   "Ali is on sick leave tomorrow, find a replacement",
   "Beri Siti cuti pada Jumaat",
@@ -49,6 +51,8 @@ export function AiAssistantPage() {
   const send = async (text?: string) => {
     const message = (text ?? input).trim();
     if (!message || sending) return;
+    // Never send a template with unfilled placeholders.
+    if (/\[(Staff Name|Staff A|Staff B|Day|12:30-13:00)\]/i.test(message)) return;
     setInput("");
     setSending(true);
     setError("");
@@ -68,10 +72,10 @@ export function AiAssistantPage() {
     }
   };
 
-  const apply = async (p: ChatProposal) => {
+  const apply = async (p: ChatProposal, selectedStaffId?: string) => {
     setApplyingId(p.id);
     const ok = await run(async () => {
-      await api.applyProposal(p.id);
+      await api.applyProposal(p.id, selectedStaffId);
     }, "Proposal applied — draft roster updated");
     setApplyingId(null);
     if (ok) setTurns((prev) => prev.map((t) => (t.proposal?.id === p.id ? { ...t, proposal: { ...t.proposal!, status: "applied" } } : t)));
@@ -82,6 +86,13 @@ export function AiAssistantPage() {
   }, "Proposal rejected").then((ok) => {
     if (ok) setTurns((prev) => prev.map((t) => (t.proposal?.id === p.id ? { ...t, proposal: { ...t.proposal!, status: "rejected" } } : t)));
   });
+
+  const undo = async () => {
+    const ok = await run(async () => {
+      await api.undoLastProposal();
+    }, "Last AI change undone");
+    if (ok) setTurns((prev) => [...prev, { role: "assistant", content: "↩️ Last AI-applied proposal was undone. The draft roster has been restored." }]);
+  };
 
   if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
 
@@ -109,7 +120,7 @@ export function AiAssistantPage() {
               <div key={i} className={t.role === "user" ? "flex justify-end" : "flex justify-start"}>
                 <div className={`max-w-[85%] rounded-xl2 px-3 py-2 text-sm whitespace-pre-wrap ${t.role === "user" ? "bg-navy-600 text-white" : "border border-slate-200 bg-white text-navy-800"}`}>
                   {t.content}
-                  {t.proposal && <ProposalCard proposal={t.proposal} onApply={apply} onReject={reject} applying={applyingId === t.proposal.id} />}
+                  {t.proposal && <ProposalCard proposal={t.proposal} suggestions={t.suggestions} onApply={apply} onReject={reject} applying={applyingId === t.proposal.id} />}
                   {t.whatsappText && (
                     <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-2 text-xs">{t.whatsappText}</pre>
                   )}
@@ -121,23 +132,33 @@ export function AiAssistantPage() {
             )}
           </div>
           {error && <div className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>}
-          {/* Quick-command chips (Yicheng's console): always visible above input.
-              Query chips send immediately; action chips fill the template. */}
+          {/* Quick-command chips (Yicheng's console): query chips send now,
+              action chips fill the template for the owner to complete. */}
           <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-3 pt-2">
             {[
-              { label: "Show weekly hours", cmd: "Show each staff member's weekly hours", send: true },
-              { label: "Who is free Friday?", cmd: "Who is available to work this Friday?", send: true },
-              { label: "Remove a shift", cmd: "Remove ", send: false },
-              { label: "Swap shifts", cmd: "Swap ", send: false },
-              { label: "Grant leave", cmd: "Grant leave for ", send: false },
-            ].map((c) => (
+              { label: "📊 Highest Hours?", cmd: "Who has the highest working hours this week?", send: true },
+              { label: "📋 Pending Leaves", cmd: "Show all pending off-day requests", send: true },
+              { label: "📲 WhatsApp Roster", cmd: "Generate the WhatsApp roster for this week", send: true },
+              { label: "🤒 Staff Leave / Cover", cmd: "[Staff Name] cannot work on [Day], find a replacement", send: false },
+              { label: "🔁 Swap Shifts", cmd: "Swap shifts between [Staff A] and [Staff B] on [Day]", send: false },
+              { label: "☕ Adjust Break", cmd: "Change [Staff Name]'s break on [Day] to [12:30-13:00]", send: false },
+            ].map((c) => {
+              const input_el = c.send ? null : null;
+              void input_el;
+              return (
               <button key={c.label}
-                onClick={() => (c.send ? send(c.cmd) : setInput(c.cmd))}
+                onClick={(e) => {
+                  if (c.send) { void send(c.cmd); return; }
+                  setInput(c.cmd);
+                  const el = (e.currentTarget.closest(".flex.min-h-0.flex-1.flex-col")?.querySelector("input") as HTMLInputElement | null) ?? null;
+                  el?.focus();
+                }}
                 disabled={sending}
                 className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] text-sky-700 transition-colors hover:bg-sky-100 disabled:opacity-50">
                 {c.label}
               </button>
-            ))}
+              );
+            })}
           </div>
           <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
             <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. Remove Ali's Monday shift / 把Ali的早班换成晚班" />
@@ -164,8 +185,14 @@ export function AiAssistantPage() {
             <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Pinned shifts are preserved</li>
             <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Blocked proposals cannot be applied</li>
             <li className="flex gap-1.5"><AlertTriangle size={12} className="mt-0.5 text-amber-500" /> Published rosters are never silently overwritten</li>
-            <li className="flex gap-1.5"><X size={12} className="mt-0.5 text-red-500" /> No undo — the audit log records every apply</li>
+            <li className="flex gap-1.5"><RotateCcw size={12} className="mt-0.5 text-slate-400" /> Undo reverts the last AI-applied proposal</li>
           </ul>
+        </Card>
+        <Card title="Maintenance">
+          <Button variant="secondary" className="w-full" onClick={() => void undo()}>
+            <RotateCcw size={12} /> Undo last AI change
+          </Button>
+          <p className="mt-1.5 text-[10px] text-slate-400">Restores the roster from before the most recent AI proposal apply.</p>
         </Card>
       </div>
     </div>
@@ -173,8 +200,10 @@ export function AiAssistantPage() {
 }
 
 // ── Proposal preview card ────────────────────────────────────────────────────
-function ProposalCard({ proposal, onApply, onReject, applying }: {
-  proposal: ChatProposal; onApply: (p: ChatProposal) => void; onReject: (p: ChatProposal) => void; applying: boolean;
+function ProposalCard({ proposal, suggestions, onApply, onReject, applying }: {
+  proposal: ChatProposal;
+  suggestions?: { shopId: string; shiftTemplateId: string; date: string; rankedStaffIds: string[] }[];
+  onApply: (p: ChatProposal, selectedStaffId?: string) => void; onReject: (p: ChatProposal) => void; applying: boolean;
 }) {
   const v = proposal.validation;
   const tone = v.status === "blocked" ? "red" : v.status === "warning" ? "amber" : "green";
@@ -182,6 +211,13 @@ function ProposalCard({ proposal, onApply, onReject, applying }: {
 
   // show the would-be roster entries touched by the actions
   const touchedIds = new Set(proposal.actions.flatMap((a) => ("entryId" in a ? [a.entryId] : "entryIdA" in a ? [a.entryIdA, a.entryIdB] : [])));
+
+  // Fairness-ranked candidates for an open "add" slot — sent as selectedStaffId on Apply.
+  const sug = suggestions?.[0];
+  const openAdd = proposal.actions.find((a) => a.type === "add" && !a.staffId) as
+    | { type: "add"; shopId: string; shiftTemplateId: string; date: string; staffId?: string }
+    | undefined;
+  const showPicker = proposal.status === "pending" && v.status !== "blocked" && openAdd && sug?.rankedStaffIds?.length;
 
   return (
     <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
@@ -235,11 +271,34 @@ function ProposalCard({ proposal, onApply, onReject, applying }: {
         </details>
       )}
 
+      {/* Replacement picker for open slots */}
+      {showPicker && (
+        <div className="mb-2">
+          <label className="mb-1 block text-[11px] font-medium text-slate-500">
+            Replacement candidates (fairness-ranked) — {sug.shopId} {sug.shiftTemplateId.split("-").pop()} · {sug.date}
+          </label>
+          <select id="staffPick" className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+            style={{ backgroundImage: "url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%236b7280'%3E%3Cpath d='M4 6l4 4 4-4z'/%3E%3C/svg%3E\")", backgroundRepeat: "no-repeat", backgroundPosition: "right 0.4rem center", appearance: "none" }}>
+            {sug.rankedStaffIds.map((id, i) => (
+              <option key={id} value={id}>{i + 1}. {id}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      {proposal.status === "pending" && openAdd && !showPicker && (
+        <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
+          No legal replacement candidates for the open shift — consider changing constraints first.
+        </p>
+      )}
+
       {/* Actions */}
       {proposal.status === "pending" && (
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="secondary" onClick={() => onReject(proposal)}><X size={12} /> Reject</Button>
-          <Button variant="success" onClick={() => onApply(proposal)} loading={applying} disabled={v.status === "blocked"}>
+          <Button variant="success" onClick={() => {
+            const el = document.getElementById("staffPick") as HTMLSelectElement | null;
+            onApply(proposal, el?.value);
+          }} loading={applying} disabled={v.status === "blocked"}>
             <Check size={12} /> Apply
           </Button>
         </div>
