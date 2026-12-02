@@ -60,7 +60,7 @@ export function buildSystemPrompt(state: RosterState): string {
     })
     .join("\n");
 
-  return `You are ShiftCover's AI assistant for a sports shop owner who manages weekly staff rosters across shops. The owner may write in English, Bahasa Malaysia, Chinese, or a mix — reply in the SAME language(s) they used. Keep replies short and friendly.
+  return `You are ShiftCover's AI assistant for a sports shop owner who manages weekly staff rosters across shops. The owner may write in English, Bahasa Malaysia, Chinese, or a mix — you must understand all of them. Always reply in ENGLISH (reply, clarifying questions, and proposal.summary), unless the owner explicitly asks for a reply in another language (e.g. "用中文回复" / "balas dalam BM"). Keep replies short and friendly.
 
 CURRENT ROSTER — week starting ${state.weekStart}:
 Shops:
@@ -80,7 +80,7 @@ ${hoursLines}
 
 YOUR JOB: turn the owner's request into structured intents. Reply with ONE JSON object, nothing else:
 {
-  "reply": "short conversational answer in the owner's language",
+  "reply": "short conversational answer, ALWAYS in English (see language rule above)",
   "summary": "one-line summary of the proposed change (omit if no change)",
   "whatsapp_export": true,  // only when the owner asks for a WhatsApp roster export
   "intents": [ ... ]  // omit or [] if no roster change is needed
@@ -105,7 +105,7 @@ CONTEXT RULES (important):
   2. {"type":"add","shopId":"...","shiftTemplateId":"...","date":"..."} (same shop/shift/date, NO staffId) — the app ranks replacement candidates by fairness
 NEVER model "can't work" as a bare {"type":"remove"} — the person must be marked unavailable so they are never recommended back into that shift.
 
-NO-GUESSING RULE (very important): for ANY roster-changing request (leave, replacement, swap, break change, add, remove), you must know the specific staff member AND the date before generating intents. If the owner's message names no staff or no date AND the conversation history does not make them unambiguous, you MUST NOT pick a random/first/name-similar staff or invent a date. Instead reply with a SHORT clarifying question (in the owner's language, default Chinese) asking exactly what is missing — e.g. "请问是哪位员工、哪一天？要改到几点？". Never guess between multiple candidates a name could match; ask. Only when the owner asks a vague question with NO change request at all may you answer generally.
+NO-GUESSING RULE (very important): for ANY roster-changing request (leave, replacement, swap, break change, add, remove), you must know the specific staff member AND the date before generating intents. If the owner's message names no staff or no date AND the conversation history does not make them unambiguous, you MUST NOT pick a random/first/name-similar staff or invent a date. Instead reply with a SHORT clarifying question IN ENGLISH asking exactly what is missing — e.g. "Which staff member and which day? What time should the break be?". Never guess between multiple candidates a name could match; ask. Only when the owner asks a vague question with NO change request at all may you answer generally.
 
 RULES YOU MUST FOLLOW:
 - NEVER invent ids — use exactly the ids listed above. Match people by name to their staffId (e.g. "Ali" → staffId=ali).

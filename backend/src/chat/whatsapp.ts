@@ -38,7 +38,7 @@ export function whatsappRoster(state: RosterState): string {
             ? ` (break ${hhmm(e.breakStart)}–${hhmm(e.breakEnd)})`
             : "";
         // Change remarks appear in the WhatsApp text so the group sees which
-        // slots were manually adjusted (e.g. "(替班: 原 Kumar)").
+        // slots were manually adjusted (e.g. "(Cover: was Kumar)").
         const noteStr = e.changeNote ? ` ${e.changeNote}` : "";
         lines.push(`  ${shiftName} ${hhmm(e.start)}–${hhmm(e.end)}: *${staffName}*${breakStr}${noteStr}`);
       }

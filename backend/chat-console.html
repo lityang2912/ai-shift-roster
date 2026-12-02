@@ -51,7 +51,7 @@
     <div id="pngTarget">
       <div class="flex items-center justify-between mb-1">
         <h2 class="text-sm font-bold text-slate-700">📅 Weekly Roster</h2>
-        <label class="text-xs text-slate-500 flex items-center gap-1"><input type="checkbox" id="showHistory" class="accent-sky-600"> 修改历史</label>
+        <label class="text-xs text-slate-500 flex items-center gap-1"><input type="checkbox" id="showHistory" class="accent-sky-600"> Audit Log</label>
       </div>
       <div id="roster" class="space-y-4">Loading…</div>
     </div>
@@ -59,14 +59,14 @@
     <!-- audit log -->
     <div id="auditBox" class="hidden bg-white rounded-xl shadow p-3">
       <div class="flex items-center justify-between mb-2">
-        <h3 class="text-xs font-bold text-slate-600">🕘 修改历史 (Audit Log)</h3>
+        <h3 class="text-xs font-bold text-slate-600">🕘 Audit Log</h3>
       </div>
       <div id="auditList" class="text-xs space-y-1.5 max-h-44 overflow-y-auto"></div>
     </div>
 
     <!-- hours monitor -->
     <div class="bg-white rounded-xl shadow p-4">
-      <h3 class="text-xs font-bold text-slate-600 mb-3">📊 员工本周工时监控 <span class="text-slate-400 font-normal">(法定上限 45h)</span></h3>
+      <h3 class="text-xs font-bold text-slate-600 mb-3">📊 Weekly Hours Monitor <span class="text-slate-400 font-normal">(statutory cap 45h)</span></h3>
       <div id="hoursPanel" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
     </div>
   </section>
@@ -74,24 +74,24 @@
   <!-- ══════════ RIGHT: AI CHAT ══════════ -->
   <aside class="w-[42%] flex flex-col bg-white border-l border-slate-200 min-h-0">
     <div class="px-4 py-2.5 border-b border-slate-200 bg-gradient-to-r from-sky-50 to-indigo-50">
-      <div class="font-semibold text-sm text-slate-800">🤖 AI 排班助手</div>
-      <div class="text-[11px] text-slate-500">English · Bahasa Malaysia · 中文</div>
+      <div class="font-semibold text-sm text-slate-800">🤖 AI Roster Assistant</div>
+      <div class="text-[11px] text-slate-500">Understands English · Bahasa Malaysia · 中文 — replies in English</div>
     </div>
 
     <!-- quick command chips: query = send now, action = fill template -->
     <div class="px-3 py-2 border-b border-slate-100 flex flex-wrap gap-1.5" id="chips">
-      <button class="chip text-[11px] bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-full px-2.5 py-1" data-mode="query" data-q="📊 这周谁工时最高？还差多少小时到上限？">📊 谁工时最高？</button>
-      <button class="chip text-[11px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-full px-2.5 py-1" data-mode="query" data-q="📋 现在有哪些待批的请假申请？">📋 待批请假</button>
-      <button class="chip text-[11px] bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-full px-2.5 py-1" data-mode="query" data-q="📲 生成发 WhatsApp 的本周排班表">📲 WhatsApp 排班</button>
-      <button class="chip text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-full px-2.5 py-1" data-mode="action" data-template="[员工名] 周[几] 不能上班，找人顶替">🤒 员工请假替补</button>
-      <button class="chip text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-full px-2.5 py-1" data-mode="action" data-template="把周[几] [员工A] 和周[几] [员工B] 的班次对调">🔁 对调班次</button>
-      <button class="chip text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-full px-2.5 py-1" data-mode="action" data-template="把周[几] [员工名] 的 break 改到 [12:30-13:00]">☕ 改休息时间</button>
+      <button class="chip text-[11px] bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-full px-2.5 py-1" data-mode="query" data-q="Who has the highest working hours this week?">📊 Highest Hours?</button>
+      <button class="chip text-[11px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-full px-2.5 py-1" data-mode="query" data-q="Show all pending off-day requests">📋 Pending Leaves</button>
+      <button class="chip text-[11px] bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-full px-2.5 py-1" data-mode="query" data-q="Generate the WhatsApp roster for this week">📲 WhatsApp Roster</button>
+      <button class="chip text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-full px-2.5 py-1" data-mode="action" data-template="[Staff Name] cannot work on [Day], find a replacement">🤒 Staff Leave / Cover</button>
+      <button class="chip text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-full px-2.5 py-1" data-mode="action" data-template="Swap shifts between [Staff A] and [Staff B] on [Day]">🔁 Swap Shifts</button>
+      <button class="chip text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-full px-2.5 py-1" data-mode="action" data-template="Change [Staff Name]'s break on [Day] to [12:30-13:00]">☕ Adjust Break</button>
     </div>
 
     <div id="messages" class="flex-1 overflow-y-auto p-3 space-y-2.5 min-h-0"></div>
 
     <div id="inputRow" class="border-t border-slate-200 p-2.5 flex gap-2">
-      <input id="input" class="flex-1 border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent" placeholder="输入指令，例如：Nurul 周五不能上班，找人顶替">
+      <input id="input" class="flex-1 border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent" placeholder="Type a command, e.g. Nurul cannot work on Friday, find a replacement">
       <button id="send" class="bg-sky-600 hover:bg-sky-500 text-white px-5 rounded-lg text-sm font-semibold disabled:opacity-50">Send</button>
     </div>
   </aside>
@@ -154,8 +154,8 @@ function renderRoster() {
         <thead><tr class="text-slate-500 bg-slate-50">
           <th class="text-left px-3 py-2 font-medium">Date</th><th class="text-left px-2 py-2 font-medium">Shift</th>
           <th class="text-left px-2 py-2 font-medium">Staff</th><th class="text-left px-2 py-2 font-medium">Time</th>
-          <th class="text-left px-2 py-2 font-medium">Break</th><th class="text-left px-2 py-2 font-medium">备注</th>
-          <th class="text-right px-3 py-2 font-medium">操作</th></tr></thead><tbody>`;
+          <th class="text-left px-2 py-2 font-medium">Break</th><th class="text-left px-2 py-2 font-medium">Remarks</th>
+          <th class="text-right px-3 py-2 font-medium">Actions</th></tr></thead><tbody>`;
     const dates = [...new Set(list.map(e=>e.date))].sort();
     for (const d of dates) {
       for (const e of list.filter(x=>x.date===d).sort((a,b)=>a.start-b.start)) {
@@ -170,9 +170,9 @@ function renderRoster() {
           <td class="px-2 py-1.5 ${e.breakStart===undefined?"text-orange-500 font-medium":"text-slate-500"}">${e.breakStart!==undefined?MINS(e.breakStart)+"–"+MINS(e.breakEnd):"—!"}</td>
           <td class="px-2 py-1.5">${noteBadge(e.changeNote)}</td>
           <td class="px-3 py-1.5 text-right whitespace-nowrap">
-            ${open?`<button class="assignBtn text-[11px] bg-sky-500 hover:bg-sky-400 text-white rounded px-2 py-0.5" data-id="${e.id}">换人</button>`:""}
+            ${open?`<button class="assignBtn text-[11px] bg-sky-500 hover:bg-sky-400 text-white rounded px-2 py-0.5" data-id="${e.id}">Assign</button>`:""}
             <button class="breakBtn text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-600 rounded px-2 py-0.5" data-id="${e.id}" data-bs="${e.breakStart??""}" data-be="${e.breakEnd??""}">☕</button>
-            <button class="pinBtn text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-600 rounded px-2 py-0.5" data-id="${e.id}" data-p="${e.pinned?1:0}">${e.pinned?"解pin":"Pin"}</button>
+            <button class="pinBtn text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-600 rounded px-2 py-0.5" data-id="${e.id}" data-p="${e.pinned?1:0}">${e.pinned?"Unpin":"Pin"}</button>
           </td></tr>`;
       }
     }
@@ -189,11 +189,11 @@ function renderHours() {
   const rows = Object.entries(totals).sort((a,b)=>b[1]-a[1]).map(([sid,h]) => {
     const cap = 45, pct = Math.min(100, Math.round(h/cap*100));
     const bar = pct >= 87 ? "bg-orange-500" : pct >= 60 ? "bg-sky-500" : "bg-emerald-500";
-    const warn = pct >= 87 ? '<span class="text-orange-500 text-[10px] font-semibold">⚠ 接近上限</span>' : "";
+    const warn = pct >= 87 ? '<span class="text-orange-500 text-[10px] font-semibold">⚠ Near 45h limit</span>' : "";
     return `<div class="flex items-center gap-2 text-xs">
       ${avatarFor(sid)}<span class="w-20 text-slate-700 truncate">${staffNames[sid] ?? sid}</span>
       <div class="flex-1 bg-slate-100 rounded-full h-2.5 overflow-hidden"><div class="${bar} h-full rounded-full transition-all" style="width:${pct}%"></div></div>
-      <span class="w-20 text-right text-slate-500 tabular-nums">${h}h / ${cap}h ${warn}</span></div>`;
+      <span class="w-24 text-right text-slate-500 tabular-nums">${h}h / ${cap}h ${warn}</span></div>`;
   });
   $("hoursPanel").innerHTML = rows.join("");
 }
@@ -207,7 +207,7 @@ async function refreshAudit() {
       <span class="text-slate-400 tabular-nums">${a.at.slice(11,19)}</span>
       <span class="text-slate-700 flex-1">${a.summary}${a.changed.length?` <span class="text-slate-400">· ${a.changed.length} entry changed</span>`:""}</span>
       <button class="undoOne text-[10px] bg-amber-50 text-amber-700 border border-amber-200 rounded px-1.5 py-0.5 hover:bg-amber-100" data-id="${a.id}">↩ revert</button>
-    </div>`).join("") || '<span class="text-slate-400">暂无修改记录</span>';
+    </div>`).join("") || '<span class="text-slate-400">No changes yet</span>';
   for (const b of document.querySelectorAll(".undoOne")) b.onclick = () => undoOne(b.dataset.id);
 }
 
@@ -226,25 +226,25 @@ function addBubble(cls, text) {
 function proposalCard(p, suggestions) {
   lastProposal = p;
   const v = p.validation;
-  const badge = v.status === "ok" ? '<span class="text-emerald-600 font-semibold text-xs">✓ 规则校验通过</span>'
-    : v.status === "blocked" ? '<span class="text-rose-600 font-semibold text-xs">✗ 被硬规则拦截</span>'
-    : `<span class="text-orange-500 font-semibold text-xs">⚠ ${v.issues.length} 项警告（可强制 Apply）</span>`;
+  const badge = v.status === "ok" ? '<span class="text-emerald-600 font-semibold text-xs">✓ All rules passed</span>'
+    : v.status === "blocked" ? '<span class="text-rose-600 font-semibold text-xs">✗ Blocked by hard rules</span>'
+    : `<span class="text-orange-500 font-semibold text-xs">⚠ ${v.issues.length} warning(s) — Apply still allowed</span>`;
   const issues = v.issues.length ? `<ul class="list-disc ml-4 text-[11px] text-slate-600 my-1">${v.issues.map(i=>`<li>${i.violations.length?`<span class="text-rose-500">${i.violations.join(", ")}</span> — `:""}${i.softWarnings.join(" ")||i.message}</li>`).join("")}</ul>` : "";
   const sug = (suggestions ?? [])[0];
   let sugHtml = "";
   if (p.status === "pending" && v.status !== "blocked" && sug?.rankedStaffIds?.length) {
     sugHtml = `<div class="mt-2">
-      <label class="block text-[11px] text-slate-500 mb-1">替补人选（公平度排序）— ${shopNames[sug.shopId] ?? sug.shopId} ${sug.shiftTemplateId.split("-").pop()} · ${sug.date}</label>
+      <label class="block text-[11px] text-slate-500 mb-1">Replacement candidates (fairness-ranked) — ${shopNames[sug.shopId] ?? sug.shopId} ${sug.shiftTemplateId.split("-").pop()} · ${sug.date}</label>
       <select id="staffPick" class="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none">
         ${sug.rankedStaffIds.map((id,i)=>`<option value="${id}">${i+1}. ${staffNames[id] ?? id}</option>`).join("")}
       </select></div>`;
   }
   const actHtml = `<ul class="list-disc ml-4 text-xs text-slate-700 my-1.5 space-y-0.5">${p.actions.map(a=>{
-    if (a.type==="remove") return `<li>移除班次 <code class="text-[10px] bg-slate-100 px-1 rounded">${a.entryId}</code></li>`;
-    if (a.type==="add") return `<li>新增班次 ${shopNames[a.shopId]??a.shopId} ${a.shiftTemplateId.split("-").pop()} @ ${a.date}${a.staffId?` → <b>${staffNames[a.staffId]??a.staffId}</b>`:" (待选人)"}</li>`;
-    if (a.type==="swap") return `<li>对调 <b>${staffNames[(rosterData.entries.find(e=>e.id===a.entryIdA)?.staffId)]??a.entryIdA}</b> ⇄ <b>${staffNames[(rosterData.entries.find(e=>e.id===a.entryIdB)?.staffId)]??a.entryIdB}</b></li>`;
-    if (a.type==="apply_leave") return `<li><b>${staffNames[a.staffId]??a.staffId}</b> ${a.date} 请假${a.reason?` (${a.reason})`:""}</li>`;
-    if (a.type==="change_break") return `<li>调整 break @ ${a.entryId} → ${a.breakStart!=null?MINS(a.breakStart)+"–"+MINS(a.breakEnd):"清除"}</li>`;
+    if (a.type==="remove") return `<li>Remove shift <code class="text-[10px] bg-slate-100 px-1 rounded">${a.entryId}</code></li>`;
+    if (a.type==="add") return `<li>Add ${shopNames[a.shopId]??a.shopId} ${a.shiftTemplateId.split("-").pop()} on ${a.date}${a.staffId?` → <b>${staffNames[a.staffId]??a.staffId}</b>`:" (open slot)"}</li>`;
+    if (a.type==="swap") return `<li>Swap <b>${staffNames[(rosterData.entries.find(e=>e.id===a.entryIdA)?.staffId)]??a.entryIdA}</b> ⇄ <b>${staffNames[(rosterData.entries.find(e=>e.id===a.entryIdB)?.staffId)]??a.entryIdB}</b></li>`;
+    if (a.type==="apply_leave") return `<li><b>${staffNames[a.staffId]??a.staffId}</b> on ${a.date} — record leave${a.reason?` (${a.reason})`:""}</li>`;
+    if (a.type==="change_break") return `<li>Adjust break on ${a.entryId} → ${a.breakStart!=null?MINS(a.breakStart)+"–"+MINS(a.breakEnd):"cleared"}</li>`;
     return `<li>${a.type}</li>`;
   }).join("")}</ul>`;
   const card = document.createElement("div");
@@ -254,7 +254,7 @@ function proposalCard(p, suggestions) {
     <div class="text-xs font-semibold text-slate-800 mb-1">${p.summary ?? ""}</div>
     ${actHtml}${issues}${sugHtml}
     <div class="flex gap-2 mt-2.5">
-      <button class="applyBtn flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2 rounded-lg disabled:opacity-40" ${p.status==="pending"&&v.status!=="blocked"?"":"disabled"}>✓ Apply 确认应用</button>
+      <button class="applyBtn flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2 rounded-lg disabled:opacity-40" ${p.status==="pending"&&v.status!=="blocked"?"":"disabled"}>✓ Apply</button>
       <button class="rejectBtn bg-slate-200 hover:bg-slate-300 text-slate-600 text-xs font-semibold py-2 px-4 rounded-lg disabled:opacity-40" ${p.status==="pending"?"":"disabled"}>Reject</button>
     </div>`;
   $("messages").appendChild(card);
@@ -271,9 +271,9 @@ async function doApply(card) {
   if (pick) body.selectedStaffId = pick.value;
   const res = await fetch("/api/chat/apply", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
   const data = await res.json();
-  if (!res.ok) { addBubble("bot", "❌ Apply 失败: " + (data.error ?? res.status)); btn.disabled=false; btn.textContent="✓ Apply 确认应用"; return; }
-  btn.textContent = "✓ 已应用";
-  addBubble("bot", data.openSlots?.length ? "✅ 已应用，仍有待补班次：" + data.openSlots.map(s=>`${s.date} ${shopNames[s.shopId]??s.shopId}`).join(", ") : "✅ 已应用，排班表已更新。");
+  if (!res.ok) { addBubble("bot", "❌ Apply failed: " + (data.error ?? res.status)); btn.disabled=false; btn.textContent="✓ Apply"; return; }
+  btn.textContent = "✓ Applied";
+  addBubble("bot", data.openSlots?.length ? "✅ Applied. Open slot(s) still need a person: " + data.openSlots.map(s=>`${s.date} ${shopNames[s.shopId]??s.shopId}`).join(", ") : "✅ Applied — roster updated.");
   refreshAll(); refreshAudit();
 }
 
@@ -281,7 +281,7 @@ async function doReject(card) {
   card.querySelector(".rejectBtn").disabled = true;
   card.querySelector(".applyBtn").disabled = true;
   await fetch("/api/chat/reject", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ proposalId: lastProposal.id }) });
-  addBubble("bot", "已拒绝该提案。");
+  addBubble("bot", "Proposal rejected.");
 }
 
 async function send(text) {
@@ -289,8 +289,8 @@ async function send(text) {
   const msg = (text ?? input.value).trim();
   if (!msg) return;
   // Block half-filled action templates from being sent to the AI.
-  if (/\[(员工名|员工A|员工B|几|12:30-13:00)\]/.test(msg)) {
-    addBubble("bot", "请先填写模板里的 [ ] 占位内容（员工名、星期、时间），再按 Send。");
+  if (/\[(Staff Name|Staff A|Staff B|Day|12:30-13:00)\]/.test(msg)) {
+    addBubble("bot", "Please fill in the [ ] placeholders (staff name, day, time) before sending.");
     input.focus();
     return;
   }
@@ -308,7 +308,7 @@ async function send(text) {
       if (chatHistory.length > 20) chatHistory = chatHistory.slice(-20);
       if (data.whatsappText) {
         await navigator.clipboard.writeText(data.whatsappText).catch(()=>{});
-        addBubble("bot", "📲 WhatsApp 排班表已复制到剪贴板 ✅（同时可点顶部按钮重新复制）");
+        addBubble("bot", "📲 WhatsApp roster copied to your clipboard ✅ (you can also use the top-bar button)");
       }
       if (data.proposal) proposalCard(data.proposal, data.suggestions);
       else lastProposal = null;
@@ -325,29 +325,29 @@ function bindRowButtons() {
 }
 
 async function quickReplace(entryId) {
-  const pick = prompt("输入替补员工姓名（如 Ali / Siti / Mei Ling）:");
+  const pick = prompt("Enter the replacement staff name (e.g. Ali / Siti / Mei Ling):");
   if (!pick) return;
   const e = rosterData.entries.find(x=>x.id===entryId);
   const staff = Object.entries(staffNames).find(([id,n])=>n.toLowerCase()===pick.trim().toLowerCase());
-  if (!e || !staff) { alert("找不到该员工"); return; }
-  addBubble("user", `把 ${staffNames[e.staffId] ?? "开放班次"} ${e.date} 的班换成 ${staff[1]}`);
-  await chat(`请把 entryId=${entryId} 的班次改为 ${staff[1]}（staffId=${staff[0]}），或直接生成对应提案`);
+  if (!e || !staff) { alert("Staff not found"); return; }
+  addBubble("user", `Replace ${staffNames[e.staffId] ?? "the open shift"} on ${e.date} with ${staff[1]}`);
+  await chat(`Please change entryId=${entryId} to ${staff[1]} (staffId=${staff[0]}), or generate the corresponding proposal`);
 }
 
 async function quickBreak(entryId, bs, be) {
-  const cur = bs ? `${MINS(+bs)}–${MINS(+be)}` : "无";
-  const val = prompt(`当前 break: ${cur}\n输入新的开始时间 (HH:MM)，例如 12:30：`);
+  const cur = bs ? `${MINS(+bs)}–${MINS(+be)}` : "none";
+  const val = prompt(`Current break: ${cur}\nEnter new start time (HH:MM), e.g. 12:30:`);
   if (!val) return;
-  const end = prompt("输入结束时间 (HH:MM)，例如 13:00：");
+  const end = prompt("Enter end time (HH:MM), e.g. 13:00:");
   if (!end) return;
   const e = rosterData.entries.find(x=>x.id===entryId);
-  addBubble("user", `把 ${entryId} 的 break 改到 ${val}-${end}`);
-  await chat(`请把 entryId=${entryId}（${e.date} ${e.shiftTemplateId}）的break改到${val}-${end}`);
+  addBubble("user", `Change break of ${entryId} to ${val}-${end}`);
+  await chat(`Change the break of entryId=${entryId} (${e.date} ${e.shiftTemplateId}) to ${val}-${end}`);
 }
 
 async function quickPin(entryId, pinned) {
-  addBubble("user", pinned ? `解除 ${entryId} 的锁定` : `锁定 ${entryId}`);
-  await chat(pinned ? `请解除 entryId=${entryId} 的锁定（unpin）` : `请锁定（pin）entryId=${entryId}，这样重新生成排班时会保留`);
+  addBubble("user", pinned ? `Unpin ${entryId}` : `Pin ${entryId}`);
+  await chat(pinned ? `Please unpin entryId=${entryId}` : `Please pin entryId=${entryId} so roster regeneration keeps it`);
 }
 
 async function chat(msg) { await send(msg); }
@@ -356,7 +356,7 @@ async function chat(msg) { await send(msg); }
 $("waBtn").onclick = async () => {
   const text = await (await fetch("/api/chat/export/whatsapp")).text();
   await navigator.clipboard.writeText(text).catch(()=>{});
-  addBubble("bot", "📲 WhatsApp 排班表已复制到剪贴板 ✅\n\n" + text);
+  addBubble("bot", "📲 WhatsApp roster copied to your clipboard ✅\n\n" + text);
 };
 $("pngBtn").onclick = async () => {
   const btn = $("pngBtn"); btn.disabled = true; btn.textContent = "⏳ Rendering…";
@@ -366,7 +366,7 @@ $("pngBtn").onclick = async () => {
     a.href = canvas.toDataURL("image/png");
     a.download = `shiftcover-${rosterData.weekStart}.png`;
     a.click();
-    addBubble("bot", "🖼️ PNG 已导出，可直接发到 WhatsApp 群。");
+    addBubble("bot", "🖼️ PNG exported — ready to paste into the WhatsApp group.");
   } catch (e) { addBubble("bot", "PNG export failed: " + e.message); }
   btn.disabled = false; btn.textContent = "🖼️ Export PNG";
 };
@@ -377,7 +377,7 @@ $("undoBtn").onclick = async () => {
   refreshAll(); refreshAudit();
 };
 $("resetBtn").onclick = async () => {
-  if (!confirm("重置为初始生成的示例排班？所有修改与历史将清空。")) return;
+  if (!confirm("Reset to the generated demo roster? All changes and history will be cleared.")) return;
   await fetch("/api/chat/reset", { method: "POST" });
   chatHistory = [];
   $("messages").innerHTML = "";
@@ -420,7 +420,7 @@ async function init() {
   Object.keys(meta.staff).forEach((id, i) => staffColours[id] = PALETTE[i % PALETTE.length]);
   await refreshAll();
   refreshAudit();
-  addBubble("bot", "👋 您好！我是 ShiftCover AI 助手。\n试试下面的快捷指令，或直接输入：\n· “Nurul 周五不能上班，找人顶替”\n· “Ali 明天拿MC”\n· “这周谁工时最高？”");
+  addBubble("bot", "👋 Hi! I'm the ShiftCover AI assistant.\nTry a quick command below, or type e.g.:\n· \"Nurul cannot work on Friday, find a replacement\"\n· \"Ali is on MC tomorrow\"\n· \"Who has the highest hours this week?\"");
 }
 init();
 </script>

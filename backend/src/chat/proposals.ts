@@ -623,7 +623,7 @@ function stampChangeNotes(state: RosterState, proposal: ChatProposal): void {
               e.date === removed.date,
           );
           if (replacement) {
-            replacement.changeNote = `🔄 替班（原 ${nameOf(state, removed.staffId)} 临时不能上班）`;
+            replacement.changeNote = `🔄 Cover (was ${nameOf(state, removed.staffId)} - unavailable)`;
           }
         }
         break;
@@ -641,7 +641,7 @@ function stampChangeNotes(state: RosterState, proposal: ChatProposal): void {
               b.shiftTemplateId === e.shiftTemplateId,
           );
           if (removedHere) {
-            e.changeNote = `🔄 替班（原 ${nameOf(state, action.staffId)} 临时不能上班）`;
+            e.changeNote = `🔄 Cover (was ${nameOf(state, action.staffId)} - unavailable)`;
           }
         }
         break;
@@ -652,17 +652,17 @@ function stampChangeNotes(state: RosterState, proposal: ChatProposal): void {
         // The note names who USED to hold this slot (the previous occupant).
         if (a) {
           const ea = state.entries.find((e) => e.id === a.id);
-          if (ea) ea.changeNote = `⇄ 与 ${nameOf(state, a.staffId)} 对调班次`;
+          if (ea) ea.changeNote = `⇄ Swapped shift with ${nameOf(state, a.staffId)}`;
         }
         if (b) {
           const eb = state.entries.find((e) => e.id === b.id);
-          if (eb) eb.changeNote = `⇄ 与 ${nameOf(state, b.staffId)} 对调班次`;
+          if (eb) eb.changeNote = `⇄ Swapped shift with ${nameOf(state, b.staffId)}`;
         }
         break;
       }
       case "change_break": {
         const e = state.entries.find((x) => x.id === action.entryId);
-        if (e) e.changeNote = `☕ 休息时间已手动调整`;
+        if (e) e.changeNote = `☕ Break manually adjusted`;
         break;
       }
       case "add": {
@@ -673,12 +673,12 @@ function stampChangeNotes(state: RosterState, proposal: ChatProposal): void {
             x.shiftTemplateId === action.shiftTemplateId &&
             x.date === action.date,
         );
-        if (added && !added.changeNote) added.changeNote = `➕ 临时增补班次`;
+        if (added && !added.changeNote) added.changeNote = `➕ Extra shift added`;
         break;
       }
       case "move": {
         const e = state.entries.find((x) => x.id === action.entryId);
-        if (e) e.changeNote = `📍 班次已调整`;
+        if (e) e.changeNote = `📍 Shift moved`;
         break;
       }
       default:
