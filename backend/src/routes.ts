@@ -1064,6 +1064,35 @@ export const replacementRoutes: RouteDef[] = [
     },
   },
 
+  // ══ per-staff eligibility check (ported from Lityang's /api/candidates) ═══
+  {
+    // For a proposed slot (date + shop + times), return every active staff
+    // member with their hard-rule violations — so the roster UI can show
+    // WHO can legally take a shift before assigning. Same engine, same rules.
+    method: "POST", pattern: /^\/api\/roster\/candidates$/, roles: "owner", handler: (ctx, body) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const date = requireIsoDate(body, "date");
+      if (!datesOfWeek(b.roster.weekStart).includes(date)) {
+        throw new ApiError(422, `date must be within the draft week ${b.roster.weekStart}`);
+      }
+      const shopId = requireString(body, "shopId");
+      const start = requireMinuteSafe(body, "start");
+      const end = requireMinuteSafe(body, "end");
+      if (end <= start) throw new ApiError(422, "end must be after start");
+      const ruleCtx = buildContext(b.roster.business, b.roster.shops, b.roster.staff, b.roster.offDayRequests);
+      return {
+        weekStart: b.roster.weekStart,
+        candidates: b.roster.staff
+          .filter((s) => s.active && !s.removedAt)
+          .map((s) => ({
+            staffId: s.id,
+            name: s.name,
+            violations: checkAssignment(ruleCtx, b.roster.entries, s.id, date, shopId, { start, end }),
+          })),
+      };
+    },
+  },
+
   // ══ dashboard aggregation (owner) ═════════════════════════════════════════
   {
     // Live numbers for the owner dashboard — computed from real state, never fabricated.
