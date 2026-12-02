@@ -107,6 +107,35 @@ export interface AuthResponse {
   business?: { id: string; name: string; weekStart: string };
 }
 
+// ── AI chat structures (mirror backend src/chat/types.ts) ────────────────────
+export type ChatAction =
+  | { type: "move"; entryId: string; toShopId?: string; toShiftTemplateId?: string; date?: string }
+  | { type: "swap"; entryIdA: string; entryIdB: string }
+  | { type: "remove"; entryId: string }
+  | { type: "add"; shopId: string; shiftTemplateId: string; date: string; staffId?: string }
+  | { type: "change_break"; entryId: string; breakStart?: number | null; breakEnd?: number | null }
+  | { type: "apply_leave"; staffId: string; date: string; reason?: string }
+  | { type: "approve_leave"; requestId: string }
+  | { type: "deny_leave"; requestId: string };
+
+export interface ChatProposal {
+  id: string;
+  createdAt: string;
+  summary: string;
+  actions: ChatAction[];
+  validation: { status: "ok" | "blocked" | "warning"; issues: { actionIndex: number; message: string; violations: string[]; softWarnings: string[] }[] };
+  preview?: { entries: RosterEntry[]; warnings: Warning[] };
+  status: "pending" | "applied" | "rejected" | "expired";
+}
+
+export interface ChatResponse {
+  reply: string;
+  proposal?: ChatProposal;
+  suggestions?: { shopId: string; shiftTemplateId: string; date: string; rankedStaffIds: string[] }[];
+  roster?: { weekStart: string; entries: RosterEntry[]; warnings: Warning[] };
+  whatsappText?: string;
+}
+
 export interface BusinessSettings {
   maxHoursPerDay: number;
   maxHoursPerWeek: number;
@@ -149,6 +178,20 @@ export interface Notification {
   at: string;
   read: boolean;
   staffId?: string;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  businessId: string;
+  staffId: string;
+  date: string;
+  checkIn?: string;
+  checkOut?: string;
+  status: string;
+  note?: string;
+  assumed: boolean;
+  verifiedAt?: string;
+  verifiedBy?: string;
 }
 
 export class ApiError extends Error {
@@ -254,20 +297,28 @@ export const api = {
   createReplacement: (entryId: string, staffId: string) => POST<{ request: ReplacementRequest }>("/api/replacements", { entryId, staffId }),
 
   // attendance
-  attendance: (params = "") => GET<{ records: { id: string; staffId: string; date: string; status: string; checkIn?: string; checkOut?: string; note?: string }[] }>(`/api/attendance${params}`),
+  attendance: (params = "") => GET<{ records: AttendanceRecord[] }>(`/api/attendance${params}`),
   addAttendance: (b: { staffId: string; date: string; status: string; checkIn?: string; checkOut?: string; note?: string }) => POST<{ record: unknown }>("/api/attendance", b),
 
   // notifications & audit & dashboard
   notifications: () => GET<{ notifications: Notification[]; unread: number }>("/api/notifications"),
   markRead: (id: string) => PATCH<{ notification: Notification }>(`/api/notifications/${id}/read`),
-  audit: () => GET<{ audit: { id: string; at: string; proposalId: string; summary: string }[] }>("/api/audit"),
+  audit: () => GET<{ audit: { id: string; at: string; proposalId: string; summary: string; afterEntries?: RosterEntry[] }[] }>("/api/audit"),
   dashboard: () => GET<DashboardData>("/api/dashboard"),
 
-  // AI chat (owner)
+  // P3: swap, replacement cancel, attendance confirm, staff offday history
+  swap: (entryIdA: string, entryIdB: string, force?: boolean) =>
+    POST<{ entryA: RosterEntry; entryB: RosterEntry; warnings: Warning[]; forced: boolean; violations: string[] }>("/api/roster/draft/swap", { entryIdA, entryIdB, force }),
+  cancelReplacement: (id: string) => PATCH<{ request: ReplacementRequest }>(`/api/replacements/${id}/cancel`),
+  confirmAttendance: (id: string, b: { status?: string; checkIn?: string; checkOut?: string; note?: string }) =>
+    PATCH<{ record: AttendanceRecord }>(`/api/attendance/${id}`, b),
+
+  // AI chat (owner) — full proposal structure for preview cards
   chat: (message: string, history: { role: "user" | "assistant"; content: string }[] = []) =>
-    POST<{ reply: string; proposal?: { id: string; summary: string; status: string; validation: { status: string; issues: { message: string }[] } }; suggestions?: { date: string; rankedStaffIds: string[] }[] }>("/api/chat", { message, history }),
-  applyProposal: (proposalId: string, selectedStaffId?: string) => POST<{ reply: string }>(`/api/chat/apply`, { proposalId, selectedStaffId }),
+    POST<ChatResponse>("/api/chat", { message, history }),
+  applyProposal: (proposalId: string, selectedStaffId?: string) => POST<{ reply: string; openSlots?: { entryId: string; date: string }[]; roster?: { entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/apply`, { proposalId, selectedStaffId }),
   rejectProposal: (proposalId: string) => POST<{ reply: string }>(`/api/chat/reject`, { proposalId }),
+  chatHealth: () => GET<{ ok: boolean; ilmu: { configured: boolean; model: string }; pendingProposals: number }>("/api/chat/health"),
 
   // exports
   whatsappDraft: () => GET<{ text: string }>("/api/export/whatsapp"),
@@ -278,4 +329,5 @@ export const api = {
   portalReplacements: () => GET<{ requests: ReplacementRequest[] }>("/api/staff-portal/replacements"),
   respondReplacement: (id: string, action: "accept" | "decline") => PATCH<{ request: ReplacementRequest; entry?: RosterEntry }>(`/api/staff-portal/replacements/${id}`, { action }),
   portalAttendance: () => GET<{ records: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[] }>("/api/staff-portal/attendance"),
+  portalOffdays: () => GET<{ requests: OffDayRequest[] }>("/api/staff-portal/offdays"),
 };

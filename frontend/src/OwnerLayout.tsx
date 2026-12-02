@@ -9,15 +9,15 @@ import {
 } from "lucide-react";
 import { useAuth } from "./auth";
 
-const NAV = [
+const NAV: { to: string; label: string; icon: typeof LayoutDashboard; ready: boolean; note?: string }[] = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, ready: true },
   { to: "/roster", label: "Shift Roster", icon: CalendarDays, ready: true },
-  { to: "/ai", label: "AI Assistant", icon: Sparkles, ready: false, note: "P3" },
+  { to: "/ai", label: "AI Assistant", icon: Sparkles, ready: true },
   { to: "/staff", label: "Staff Management", icon: Users, ready: true },
   { to: "/branches", label: "Branch Management", icon: Building2, ready: true },
-  { to: "/leave", label: "Leave & Replacement", icon: ClipboardList, ready: false, note: "P3" },
-  { to: "/attendance", label: "Attendance", icon: BarChart3, ready: false, note: "P3" },
-  { to: "/history", label: "Schedule History", icon: ClipboardList, ready: false, note: "P3" },
+  { to: "/leave", label: "Leave & Replacement", icon: ClipboardList, ready: true },
+  { to: "/attendance", label: "Attendance", icon: BarChart3, ready: true },
+  { to: "/history", label: "Schedule History", icon: ClipboardList, ready: true },
   { to: "/settings", label: "Settings", icon: Settings, ready: true },
 ];
 
@@ -36,7 +36,10 @@ export default function OwnerLayout() {
   const doLogout = () => { logout(); navigate("/login"); };
 
   const sidebar = (
-    <nav className={`flex h-full flex-col bg-navy-800 text-white transition-all duration-150 ${open ? "w-60" : "w-16"} max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 ${mobileOpen ? "max-lg:w-60" : "max-lg:hidden"}`}>
+    <nav className={`flex h-full flex-col bg-navy-800 text-white transition-all duration-150
+      ${open ? "lg:w-60" : "lg:w-16"}
+      max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-60
+      ${mobileOpen ? "max-lg:block" : "max-lg:hidden"}`}>
       <div className="flex items-center gap-2 px-3 py-4">
         <CalendarDays size={22} className="shrink-0 text-sky-300" />
         {open || mobileOpen ? (
@@ -86,7 +89,9 @@ export default function OwnerLayout() {
 
   return (
     <div className="flex min-h-screen">
-      <div className={`hidden lg:block transition-all ${open ? "w-60" : "w-16"}`}>{sidebar}</div>
+      <div className={`hidden lg:block transition-all ${open ? "w-60" : "w-16"}`} aria-hidden="true">{sidebar}</div>
+      {/* Mobile drawer: separate instance so lg-hidden doesn't hide it */}
+      <div className="lg:hidden">{mobileOpen && sidebar}</div>
       {mobileOpen && <div className="fixed inset-0 z-30 bg-navy-900/50 lg:hidden" onClick={() => setMobileOpen(false)} />}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5 lg:hidden">

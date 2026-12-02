@@ -6,7 +6,7 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle, ChevronLeft, ChevronRight, Clock, List, Pin,
-  Plus, RefreshCw, Send, Users,
+  Plus, RefreshCw, Send, Shuffle, Users,
 } from "lucide-react";
 import { api, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
 import {
@@ -40,6 +40,7 @@ export function RosterPage() {
   const [editEntry, setEditEntry] = useState<RosterEntry | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [whatsapp, setWhatsapp] = useState<string | null>(null);
+  const [swapOpen, setSwapOpen] = useState(false);
 
   const toast = useToast();
   const run = useAction();
@@ -128,6 +129,7 @@ export function RosterPage() {
             {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </Select>
           <Button onClick={() => setAddOpen(true)} variant="secondary"><Plus size={14} /> Add shift</Button>
+          <Button onClick={() => setSwapOpen(true)} variant="secondary"><Shuffle size={14} /> Swap</Button>
           <Button onClick={doGenerate} loading={busy}><RefreshCw size={14} /> {entries.length ? "Regenerate" : "Generate"}</Button>
           <Button variant="secondary" onClick={doExport}>WhatsApp export</Button>
           <Button variant="success" onClick={() => setPublishOpen(true)}><Send size={14} /> Publish</Button>
@@ -165,6 +167,7 @@ export function RosterPage() {
         staff={staff} templates={templates} dates={dates} />
       <AddEntryModal open={addOpen} onClose={() => setAddOpen(false)} reload={load}
         staff={staff} templates={templates} dates={dates} defaultDate={dates[0]!} />
+      <SwapModal open={swapOpen} onClose={() => setSwapOpen(false)} reload={load} entries={entries} staff={staff} />
 
       <Modal open={whatsapp !== null} title="WhatsApp roster (draft)" onClose={() => setWhatsapp(null)}>
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs">{whatsapp}</pre>
@@ -492,6 +495,79 @@ function AddEntryModal({ open, onClose, reload, staff, templates, dates, default
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button onClick={() => submit(false)} loading={busy} disabled={!shiftTemplateId}><Users size={14} /> Add shift</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ── Swap modal (P3) ──────────────────────────────────────────────────────────
+function SwapModal({ open, onClose, reload, entries, staff }: {
+  open: boolean; onClose: () => void; reload: () => Promise<void>;
+  entries: RosterEntry[]; staff: Staff[];
+}) {
+  const [idA, setIdA] = useState("");
+  const [idB, setIdB] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [conflicts, setConflicts] = useState<string[] | null>(null);
+  const toast = useToast();
+
+  const staffName = (id: string) => (id === "unassigned" ? "OPEN" : staff.find((s) => s.id === id)?.name ?? id);
+  const swappable = entries.filter((e) => !e.pinned);
+  const a = entries.find((e) => e.id === idA);
+  const b = entries.find((e) => e.id === idB);
+
+  const submit = async (force?: boolean) => {
+    setBusy(true);
+    setConflicts(null);
+    try {
+      await api.swap(idA, idB, force);
+      await reload();
+      toast("success", "Shifts swapped");
+      onClose();
+    } catch (err: any) {
+      if (err?.details?.violations) setConflicts(err.details.violations as string[]);
+      else toast("error", err instanceof Error ? err.message : "Swap failed");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open={open} title="Swap two shifts" onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-xs text-slate-500">The two staff assignments are exchanged atomically and validated together. Pinned shifts are protected.</p>
+        <Field label="Shift A">
+          <Select value={idA} onChange={(e) => setIdA(e.target.value)}>
+            <option value="">Select…</option>
+            {swappable.map((e) => (
+              <option key={e.id} value={e.id}>{staffName(e.staffId)} — {WEEKDAYS[(new Date(`${e.date}T12:00:00`).getDay() + 6) % 7]} {e.date.slice(5)} {hhmm(e.start)}–{hhmm(e.end)}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Shift B">
+          <Select value={idB} onChange={(e) => setIdB(e.target.value)}>
+            <option value="">Select…</option>
+            {swappable.filter((e) => e.id !== idA).map((e) => (
+              <option key={e.id} value={e.id}>{staffName(e.staffId)} — {WEEKDAYS[(new Date(`${e.date}T12:00:00`).getDay() + 6) % 7]} {e.date.slice(5)} {hhmm(e.start)}–{hhmm(e.end)}</option>
+            ))}
+          </Select>
+        </Field>
+        {a && b && (
+          <div className="rounded-lg bg-slate-50 p-3 text-xs">
+            <p className="mb-1 font-semibold text-navy-700">Preview</p>
+            <p>{staffName(a.staffId)} moves to {WEEKDAYS[(new Date(`${b.date}T12:00:00`).getDay() + 6) % 7]} {b.date} {hhmm(b.start)}–{hhmm(b.end)}</p>
+            <p>{staffName(b.staffId)} moves to {WEEKDAYS[(new Date(`${a.date}T12:00:00`).getDay() + 6) % 7]} {a.date} {hhmm(a.start)}–{hhmm(a.end)}</p>
+          </div>
+        )}
+        {conflicts && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <p className="mb-1 flex items-center gap-1.5 font-semibold"><AlertTriangle size={13} /> Scheduling conflicts</p>
+            <ul className="list-inside list-disc">{conflicts.map((v) => <li key={v}>{v.replaceAll("_", " ").toLowerCase()}</li>)}</ul>
+            <Button className="mt-2" variant="danger" onClick={() => submit(true)} loading={busy}>Swap anyway (pinned + flagged)</Button>
+          </div>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => submit(false)} loading={busy} disabled={!idA || !idB || idA === idB}><Shuffle size={13} /> Swap</Button>
         </div>
       </div>
     </Modal>

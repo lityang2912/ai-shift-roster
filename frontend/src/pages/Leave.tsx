@@ -1,0 +1,168 @@
+// Leave & Replacement management (owner). Off-day requests are ALLOCATED BY
+// THE ENGINE (no owner approval gate per V11); replacements require staff
+// acceptance; owners may cancel unanswered requests.
+
+import { useCallback, useState } from "react";
+import { Ban, CalendarX2, RefreshCw, Send, Users } from "lucide-react";
+import { api, type OffDayRequest, type ReplacementRequest, type Staff } from "../api";
+import {
+  Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Loading,
+  useAction, useEffectOnce, useToast,
+} from "../ui";
+
+export function LeavePage() {
+  const [offdays, setOffdays] = useState<OffDayRequest[]>([]);
+  const [replacements, setReplacements] = useState<ReplacementRequest[]>([]);
+  const [staff, setStaff] = useState<Staff[]>([]);
+  const [warnings, setWarnings] = useState<{ message: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [allocatingId, setAllocatingId] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<ReplacementRequest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const run = useAction();
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const [od, rep, st] = await Promise.all([api.offdays(), api.replacements(), api.staff()]);
+      setOffdays(od.requests);
+      setReplacements(rep.requests);
+      setStaff(st.staff);
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load"); } finally { setLoading(false); }
+  }, []);
+  useEffectOnce(() => { void load(); });
+
+  const staffName = (id: string) => staff.find((s) => s.id === id)?.name ?? id;
+
+  // Engine allocation (V11: no owner approval gate — the engine decides).
+  const allocate = async (req: OffDayRequest) => {
+    setAllocatingId(req.id);
+    const ok = await run(async () => {
+      const r = await api.allocateOffday(req.id);
+      const w = await api.draft();
+      setWarnings(w.warnings.filter((x) => x.code === "SHORT_STAFFED" || x.code === "COVERAGE_BELOW_MIN"));
+      if (r.allocated) toast("success", `Off-day ${req.date} allocated — engine honoured the request`);
+      else toast("info", `Engine could not honour ${req.date}. Alternative proposed: ${r.request.alternativeDate ?? "none"}`);
+    });
+    setAllocatingId(null);
+    if (ok) await load();
+  };
+
+  const allocateAll = async () => {
+    setBusy(true);
+    const pending = offdays.filter((r) => r.status === "requested");
+    let given = 0, refused = 0;
+    for (const r of pending) {
+      const res = await api.allocateOffday(r.id).catch(() => null);
+      if (res?.allocated) given++; else refused++;
+    }
+    await load();
+    setBusy(false);
+    toast("success", `Engine allocation complete: ${given} granted, ${refused} refused with alternatives`);
+  };
+
+  const cancel = async () => {
+    if (!cancelTarget) return;
+    setBusy(true);
+    const ok = await run(async () => { await api.cancelReplacement(cancelTarget.id); await load(); }, "Replacement request cancelled");
+    setBusy(false);
+    if (ok) setCancelTarget(null);
+  };
+
+  if (loading) return <Loading />;
+  if (error) return <ErrorState message={error} onRetry={load} />;
+
+  const requested = offdays.filter((r) => r.status === "requested");
+  const decided = offdays.filter((r) => r.status !== "requested" && r.status !== "cancelled");
+  const pendingReps = replacements.filter((r) => r.status === "pending");
+  const answeredReps = replacements.filter((r) => r.status !== "pending");
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-navy-800">Leave & Replacement</h1>
+          <p className="text-xs text-slate-500">{requested.length} pending off-day request(s) · {pendingReps.length} awaiting staff response</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={() => { void load(); }}><RefreshCw size={14} /></Button>
+          <Button onClick={allocateAll} loading={busy} disabled={requested.length === 0}>
+            <CalendarX2 size={14} /> Allocate all off-days (engine)
+          </Button>
+        </div>
+      </div>
+
+      {warnings.length > 0 && (
+        <Card title="Manpower shortages in current draft">
+          <ul className="space-y-1 text-xs text-red-700">{warnings.slice(0, 6).map((w, i) => <li key={i}>• {w.message}</li>)}</ul>
+        </Card>
+      )}
+
+      {/* Off-day requests — engine-allocated */}
+      <Card title="Off-day requests (engine-allocated)">
+        {offdays.length === 0 ? (
+          <EmptyState title="No off-day requests" hint="Staff submit requests from their portal; the scheduling engine allocates them during roster generation." />
+        ) : (
+          <div className="space-y-2">
+            {[...requested, ...decided].map((r) => (
+              <div key={r.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${r.status === "requested" ? "border-amber-200 bg-amber-50" : r.status === "given" ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                <div>
+                  <span className="font-medium text-navy-700">{staffName(r.staffId)}</span>
+                  <span className="ml-2 text-slate-500">{dayName(r.date)} {r.date}</span>
+                  {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
+                </div>
+                <div className="flex items-center gap-2">
+                  {r.status === "requested" && <Badge tone="amber">pending allocation</Badge>}
+                  {r.status === "given" && <Badge tone="green">allocated</Badge>}
+                  {r.status === "not_given" && <Badge tone="red">not given</Badge>}
+                  {r.status === "cancelled" && <Badge tone="grey">cancelled</Badge>}
+                  {r.status === "not_given" && (
+                    <span className="text-xs text-slate-500">
+                      {r.notGivenReason} · alternative: <strong>{r.alternativeDate ?? "none"}</strong>
+                    </span>
+                  )}
+                  {r.status === "requested" && (
+                    <Button onClick={() => allocate(r)} loading={allocatingId === r.id} variant="secondary">
+                      <Send size={12} /> Allocate
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* Replacement requests */}
+      <Card title={<span className="flex items-center gap-2"><Users size={14} /> Replacement requests</span>}>
+        {replacements.length === 0 ? (
+          <EmptyState title="No replacement requests" hint="Create them from the roster page: click an OPEN slot, then use the ranked suggestions." />
+        ) : (
+          <div className="space-y-2">
+            {[...pendingReps, ...answeredReps].map((r) => (
+              <div key={r.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${r.status === "pending" ? "border-amber-200 bg-amber-50" : "border-slate-200 bg-white"}`}>
+                <div>
+                  <span className="font-medium text-navy-700">{staffName(r.staffId)}</span>
+                  <span className="ml-2 text-slate-500">{dayName(r.date)} {r.date}</span>
+                  <Badge className="ml-2" tone={r.status === "pending" ? "amber" : r.status === "accepted" ? "green" : r.status === "declined" ? "red" : "grey"}>{r.status}</Badge>
+                </div>
+                {r.status === "pending" && (
+                  <Button variant="ghost" onClick={() => setCancelTarget(r)}><Ban size={12} /> Cancel</Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="mt-2 text-[11px] text-slate-400">
+          Workflow: owner selects replacement → request sent → staff accepts/declines → constraints revalidated → assignment confirmed. No automatic timeouts.
+        </p>
+      </Card>
+
+      <ConfirmDialog open={cancelTarget !== null} busy={busy} title="Cancel replacement request?"
+        message={cancelTarget ? `The request to ${staffName(cancelTarget.staffId)} for ${cancelTarget.date} will be cancelled. The slot stays open.` : ""}
+        confirmLabel="Cancel request" tone="danger" onConfirm={cancel} onCancel={() => setCancelTarget(null)} />
+    </div>
+  );
+}
