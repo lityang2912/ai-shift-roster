@@ -27,16 +27,16 @@ export function Button({ variant = "primary", className = "", loading, children,
 }
 
 // ── Card ─────────────────────────────────────────────────────────────────────
-export function Card({ title, actions, children, className = "" }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function Card({ title, actions, children, className = "", bodyClassName = "" }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string }) {
   return (
-    <div className={`rounded-xl2 border border-slate-200 bg-white shadow-sm ${className}`}>
+    <div className={`flex min-h-0 flex-col rounded-xl2 border border-slate-200 bg-white shadow-sm ${className}`}>
       {(title || actions) && (
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-4 py-3">
           <h3 className="text-sm font-semibold text-navy-800">{title}</h3>
           {actions}
         </div>
       )}
-      <div className="p-4">{children}</div>
+      <div className={`min-h-0 p-4 ${bodyClassName}`}>{children}</div>
     </div>
   );
 }

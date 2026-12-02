@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 import { createRosterState } from "../src/chat/rosterStore";
+import { generateRoster } from "../src/generate";
 import { resolveIntents, validateActions, simulate, rankReplacements, applyProposal, assignStaffToProposal, undoLastProposal } from "../src/chat/proposals";
 import type { ChatAction } from "../src/chat/types";
 
@@ -373,5 +374,88 @@ describe("add_staff & generate_roster intents", () => {
     };
     applyProposal(state, proposal);
     expect(state.entries.length).toBeGreaterThan(beforeCount - 5);
+  });
+});
+
+describe("add_branch / update_branch / publish_roster / remove_staff", () => {
+  it("add_branch auto-generates shift templates from opening hours", () => {
+    const state = createRosterState();
+    const shopsBefore = state.shops.length;
+    const templatesBefore = state.shiftTemplates.length;
+    const actions: ChatAction[] = [
+      { type: "add_branch", name: "Kajang Branch", address: "Jalan Kajang", openTime: "10:00", closeTime: "22:00" },
+    ];
+    const proposal = {
+      id: "p-branch", createdAt: new Date().toISOString(), summary: "open Kajang",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    expect(state.shops.length).toBe(shopsBefore + 1);
+    const shop = state.shops.find((x) => x.name === "Kajang Branch")!;
+    expect(shop.address).toBe("Jalan Kajang");
+    expect(shop.openingHours[1]).toEqual({ open: 600, close: 1320 }); // 10:00-22:00
+    // two templates generated for a 12h day
+    const tmpls = state.shiftTemplates.filter((t) => t.shopId === shop.id);
+    expect(state.shiftTemplates.length).toBe(templatesBefore + 2);
+    expect(tmpls.map((t) => t.name).sort()).toEqual(["Evening", "Morning"]);
+    // the branch is immediately schedulable
+    // Branch is schedulable: allow a staff member in, then the engine fills it.
+    state.staff[0]!.allowedShopIds = [...state.staff[0]!.allowedShopIds, shop.id];
+    const regen = generateRoster({
+      weekStart: state.weekStart, business: state.business, shops: state.shops,
+      shiftTemplates: state.shiftTemplates, staff: state.staff,
+      offDayRequests: state.offDayRequests, pinnedEntries: [], seed: 7,
+    });
+    expect(regen.entries.some((e: { shopId: string }) => e.shopId === shop.id)).toBe(true);
+  });
+
+  it("batch of 5 add_branch intents opens all 5 shops in one apply", () => {
+    const state = createRosterState();
+    const before = state.shops.length;
+    const names = ["BJ", "SP", "MV", "BS", "PC"];
+    const actions: ChatAction[] = names.map((n) => ({ type: "add_branch", name: `${n} Branch`, openTime: "10:00", closeTime: "22:00" }));
+    const proposal = {
+      id: "p-5branch", createdAt: new Date().toISOString(), summary: "open 5",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    expect(proposal.validation.status).toBe("ok");
+    applyProposal(state, proposal);
+    for (const n of names) expect(state.shops.some((x) => x.name === `${n} Branch`)).toBe(true);
+    expect(state.shops.length).toBe(before + 5);
+  });
+
+  it("undo restores the shop list after branch creation", () => {
+    const state = createRosterState();
+    const before = state.shops.map((s) => s.id).sort();
+    const actions: ChatAction[] = [{ type: "add_branch", name: "Undo Branch", openTime: "09:00", closeTime: "18:00" }];
+    const proposal = {
+      id: "p-branchundo", createdAt: new Date().toISOString(), summary: "open + undo",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    expect(state.shops.some((x) => x.name === "Undo Branch")).toBe(true);
+    undoLastProposal(state);
+    expect(state.shops.map((s) => s.id).sort()).toEqual(before);
+  });
+
+  it("update_branch rewrites hours and templates; remove_staff deactivates and clears shifts", () => {
+    const state = createRosterState();
+    const staffBefore = state.staff.length;
+    const victim = state.staff.find((s) => s.active)!;
+    const actions: ChatAction[] = [
+      { type: "update_branch", shopId: "shop-c", openTime: "11:00", closeTime: "21:00" },
+      { type: "remove_staff", staffId: victim.id },
+    ];
+    const proposal = {
+      id: "p-upd", createdAt: new Date().toISOString(), summary: "updates",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    const shopC = state.shops.find((x) => x.id === "shop-c")!;
+    expect(shopC.openingHours[1]).toEqual({ open: 660, close: 1260 });
+    expect(state.shiftTemplates.filter((t) => t.shopId === "shop-c").every((t) => t.start >= 660)).toBe(true);
+    expect(state.staff.length).toBe(staffBefore);
+    expect(state.staff.find((s) => s.id === victim.id)!.active).toBe(false);
+    expect(state.entries.some((e) => e.staffId === victim.id)).toBe(false);
   });
 });

@@ -18,6 +18,20 @@ export type ChatAction =
   | { type: "add_staff"; name: string; shopIds: ShopId[]; maxHoursPerWeek?: number }
   /** Re-run the scheduling engine for the current draft week. */
   | { type: "generate_roster" }
+  /** Open a new branch; shift templates are auto-generated from opening hours. */
+  | { type: "add_branch"; name: string; address?: string; openTime: string; closeTime: string }
+  /** Update an existing branch's name/hours/address. */
+  | { type: "update_branch"; shopId: ShopId; name?: string; address?: string; openTime?: string; closeTime?: string }
+  /** Remove a branch (soft-delete; blocked if staff are still assigned). */
+  | { type: "delete_branch"; shopId: ShopId }
+  /** Amend a staff member's name / shops / weekly cap. */
+  | { type: "update_staff"; staffId: StaffId; name?: string; shopIds?: ShopId[]; maxHoursPerWeek?: number }
+  /** Deactivate a staff member (kept in records, excluded from scheduling). */
+  | { type: "remove_staff"; staffId: StaffId }
+  /** Publish the current draft roster to the staff portal. */
+  | { type: "publish_roster" }
+  /** Refuse a pending off-day request (engine records the reason). */
+  | { type: "reject_leave"; requestId: string }
   | { type: "approve_leave"; requestId: string } // approved leave → suggests ranked replacements
   | { type: "deny_leave"; requestId: string };
 
@@ -36,6 +50,8 @@ export interface ChatProposal {
   beforeEntries?: RosterEntry[];
   /** Snapshot of the staff list before apply (set when the proposal hires staff). */
   beforeStaff?: import("../types").Staff[];
+  /** Snapshot of the shops before apply (set when the proposal touches branches). */
+  beforeShops?: import("../types").Shop[];
 }
 
 export interface ProposalValidation {

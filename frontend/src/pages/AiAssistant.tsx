@@ -97,11 +97,10 @@ export function AiAssistantPage() {
   if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] min-h-0 flex-col gap-3 overflow-hidden lg:flex-row">
+    <div className="flex h-[calc(100vh-2rem)] min-h-0 flex-col gap-3 overflow-hidden lg:h-[calc(100vh-5rem)] lg:flex-row">
       {/* Chat column */}
-      <Card className="flex min-h-0 flex-1 flex-col !p-0" title={<span className="flex items-center gap-2"><Sparkles size={14} className="text-navy-500" /> AI Assistant</span>}
+      <Card className="min-h-0 w-full flex-1 lg:max-w-[75%]" bodyClassName="flex min-h-0 flex-1 flex-col !p-0" title={<span className="flex items-center gap-2"><Sparkles size={14} className="text-navy-500" /> AI Assistant</span>}
         actions={chatHealth && <Badge tone={chatHealth.ilmu.configured ? "green" : "amber"}>{chatHealth.ilmu.configured ? `ILMU: ${chatHealth.ilmu.model}` : "ILMU key not set"}</Badge>}>
-        <div className="flex min-h-0 flex-1 flex-col">
           <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
             {turns.length === 0 && (
               <div className="space-y-3">
@@ -132,11 +131,10 @@ export function AiAssistantPage() {
             )}
           </div>
           {error && <div className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>}
-          <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+          <form className="flex shrink-0 gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
             <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. Remove Ali's Monday shift / 把Ali的早班换成晚班" />
             <Button type="submit" loading={sending} disabled={!input.trim()}><Send size={14} /> Send</Button>
           </form>
-        </div>
       </Card>
 
       {/* Side rail (slim, collapsible — chat is the core workspace) */}

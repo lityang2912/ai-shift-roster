@@ -49,6 +49,25 @@ export const chatRoutes = [
         }
       }
       applyProposal(b.roster, proposal);
+      // publish_roster needs the business record (published history +
+      // notifications), so it executes here rather than inside applyProposal.
+      if (proposal.actions.some((a) => a.type === "publish_roster")) {
+        if (b.roster.entries.length === 0) throw new ApiError(409, "Draft roster is empty — cannot publish");
+        const publishedBy = ctx.user.name;
+        b.published.push({
+          weekStart: b.roster.weekStart,
+          entries: structuredClone(b.roster.entries),
+          warnings: structuredClone(b.roster.warnings),
+          publishedAt: new Date().toISOString(),
+          publishedBy,
+        });
+        ctx.store.notify(b, { userId: null, type: "roster_published", message: `Roster for week ${b.roster.weekStart} published via AI chat.` });
+        for (const u of ctx.store.users.values()) {
+          if (u.businessId === b.id && u.role === "staff") {
+            ctx.store.notify(b, { userId: u.id, type: "roster_published", message: `New roster published for week ${b.roster.weekStart}.` });
+          }
+        }
+      }
       recordAudit(b, proposal);
       const openSlots = b.roster.entries
         .filter((e) => e.staffId === "unassigned")
@@ -69,22 +88,12 @@ export const chatRoutes = [
       const b = findBusiness(ctx);
       const last = b.audit.filter((a) => a.proposalId && !a.proposalId.startsWith("audit-manual")).pop();
       if (!last) throw new ApiError(409, "Nothing to undo");
-      // applyProposal stores the true pre-apply snapshot on the proposal.
-      const proposal = proposals.get(last.proposalId);
-      const before = proposal?.beforeEntries;
-      if (!before || before.length === 0 && b.roster.entries.length > 0) {
-        // Snapshot lost (server restarted) — fall back to the module-level log.
-        const undone = undoLastProposal(b.roster);
-        if (!undone) throw new ApiError(409, "Nothing to undo");
-        syncAuditFromModuleLog(b);
-        return { reply: `Undid: ${undone.summary}`, roster: rosterSnapshot(b) };
-      }
-      b.roster.entries = before.map((e) => ({ ...e }));
-      b.roster.warnings = rescanWarnings(b.roster);
-      // Also revert the leave records captured on the proposal snapshot.
-      restoreLeaveRecords(b, proposal!);
-      last.afterEntries = b.roster.entries.map((e) => ({ ...e }));
-      return { reply: `Undid: ${last.summary}`, roster: rosterSnapshot(b) };
+      // undoLastProposal restores entries, leave records, staff AND shops
+      // (branches) from the module-level audit snapshots.
+      const undone = undoLastProposal(b.roster);
+      if (!undone) throw new ApiError(409, "Nothing to undo");
+      syncAuditFromModuleLog(b);
+      return { reply: `Undid: ${undone.summary}`, roster: rosterSnapshot(b) };
     },
   },
   {
@@ -159,6 +168,7 @@ function recordAudit(b: BusinessData, proposal: ChatProposal): void {
     beforeRequests: [],
     afterEntries: b.roster.entries.map((e) => ({ ...e })),
     beforeStaff: proposal.beforeStaff,
+    beforeShops: proposal.beforeShops,
   });
 }
 

@@ -4,6 +4,7 @@
 // AI-chat/shared-state wiring. Runs the real server on an ephemeral port.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rmSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 
@@ -31,6 +32,8 @@ async function api(method: string, path: string, opts: { token?: string; body?: 
 }
 
 beforeAll(async () => {
+  const dbPath = path.resolve(__dirname, "..", "data", `test-api-${PORT}.db.json`);
+  rmSync(dbPath, { force: true });
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
     env: { ...process.env, PORT: String(PORT), DB_PATH: path.resolve(__dirname, "..", "data", `test-api-${PORT}.db.json`) },

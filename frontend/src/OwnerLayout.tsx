@@ -88,7 +88,7 @@ export default function OwnerLayout() {
   );
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex h-screen overflow-hidden">
       <div className={`hidden lg:block transition-all ${open ? "w-60" : "w-16"}`} aria-hidden="true">{sidebar}</div>
       {/* Mobile drawer: separate instance so lg-hidden doesn't hide it */}
       <div className="lg:hidden">{mobileOpen && sidebar}</div>
@@ -98,7 +98,7 @@ export default function OwnerLayout() {
           <button onClick={() => setMobileOpen(true)} className="rounded p-1.5 hover:bg-slate-100"><Menu size={18} /></button>
           <span className="text-sm font-bold text-navy-800">{business?.name ?? "ShiftCover"}</span>
         </header>
-        <main className="min-w-0 flex-1 p-4 lg:p-6">
+        <main className="min-w-0 flex-1 overflow-hidden p-4 lg:p-6">
           <Outlet />
         </main>
       </div>

@@ -129,6 +129,15 @@ export type ChatAction =
   | { type: "add"; shopId: string; shiftTemplateId: string; date: string; staffId?: string }
   | { type: "change_break"; entryId: string; breakStart?: number | null; breakEnd?: number | null }
   | { type: "apply_leave"; staffId: string; date: string; reason?: string }
+  | { type: "add_staff"; name: string; shopIds: string[]; maxHoursPerWeek?: number }
+  | { type: "generate_roster" }
+  | { type: "add_branch"; name: string; address?: string; openTime: string; closeTime: string }
+  | { type: "update_branch"; shopId: string; name?: string; address?: string; openTime?: string; closeTime?: string }
+  | { type: "delete_branch"; shopId: string }
+  | { type: "update_staff"; staffId: string; name?: string; shopIds?: string[]; maxHoursPerWeek?: number }
+  | { type: "remove_staff"; staffId: string }
+  | { type: "publish_roster" }
+  | { type: "reject_leave"; requestId: string }
   | { type: "approve_leave"; requestId: string }
   | { type: "deny_leave"; requestId: string };
 
