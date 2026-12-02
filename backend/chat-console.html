@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ShiftCover AI Console</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="/public/tailwind.js"></script>
+<script src="/public/html2canvas.min.js"></script>
 <style>
   body { font-family: "Inter","Segoe UI",system-ui,sans-serif; }
   .bubble-user { white-space:pre-wrap; }
@@ -78,14 +78,14 @@
       <div class="text-[11px] text-slate-500">English · Bahasa Malaysia · 中文</div>
     </div>
 
-    <!-- quick command chips -->
+    <!-- quick command chips: query = send now, action = fill template -->
     <div class="px-3 py-2 border-b border-slate-100 flex flex-wrap gap-1.5" id="chips">
-      <button class="chip text-[11px] bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-full px-2.5 py-1" data-q="📊 这周谁工时最高？还差多少小时到上限？">📊 谁工时最高？</button>
-      <button class="chip text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-full px-2.5 py-1" data-q="🤒 Ali 周五临时不能上班，帮我找人顶替">🤒 员工请假替补</button>
-      <button class="chip text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-full px-2.5 py-1" data-q="🔁 把周一Shop A早班的Mei Ling和Kumar对调">🔁 对调班次</button>
-      <button class="chip text-[11px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-full px-2.5 py-1" data-q="📋 现在有哪些待批的请假申请？">📋 待批请假</button>
-      <button class="chip text-[11px] bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-full px-2.5 py-1" data-q="📲 生成发 WhatsApp 的本周排班表">📲 WhatsApp 排班</button>
-      <button class="chip text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-full px-2.5 py-1" data-q="☕ 把周一Siti的晚班break改到17:30-18:00">☕ 改休息时间</button>
+      <button class="chip text-[11px] bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-full px-2.5 py-1" data-mode="query" data-q="📊 这周谁工时最高？还差多少小时到上限？">📊 谁工时最高？</button>
+      <button class="chip text-[11px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-full px-2.5 py-1" data-mode="query" data-q="📋 现在有哪些待批的请假申请？">📋 待批请假</button>
+      <button class="chip text-[11px] bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-full px-2.5 py-1" data-mode="query" data-q="📲 生成发 WhatsApp 的本周排班表">📲 WhatsApp 排班</button>
+      <button class="chip text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-full px-2.5 py-1" data-mode="action" data-template="[员工名] 周[几] 不能上班，找人顶替">🤒 员工请假替补</button>
+      <button class="chip text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-full px-2.5 py-1" data-mode="action" data-template="把周[几] [员工A] 和周[几] [员工B] 的班次对调">🔁 对调班次</button>
+      <button class="chip text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-full px-2.5 py-1" data-mode="action" data-template="把周[几] [员工名] 的 break 改到 [12:30-13:00]">☕ 改休息时间</button>
     </div>
 
     <div id="messages" class="flex-1 overflow-y-auto p-3 space-y-2.5 min-h-0"></div>
@@ -288,6 +288,12 @@ async function send(text) {
   const input = $("input");
   const msg = (text ?? input.value).trim();
   if (!msg) return;
+  // Block half-filled action templates from being sent to the AI.
+  if (/\[(员工名|员工A|员工B|几|12:30-13:00)\]/.test(msg)) {
+    addBubble("bot", "请先填写模板里的 [ ] 占位内容（员工名、星期、时间），再按 Send。");
+    input.focus();
+    return;
+  }
   if (!text) input.value = "";
   addBubble("user", msg);
   const btn = $("send"); btn.disabled = true;
@@ -387,7 +393,21 @@ for (const tab of document.querySelectorAll("#shopTabs .tab")) tab.onclick = () 
   tab.className = "tab px-3 py-1.5 rounded-md font-medium bg-sky-600";
   renderRoster();
 };
-for (const chip of document.querySelectorAll("#chips .chip")) chip.onclick = () => send(chip.dataset.q);
+for (const chip of document.querySelectorAll("#chips .chip")) chip.onclick = () => {
+  if (chip.dataset.mode === "action") {
+    // Fill the input with the template and let the owner fill in names/times —
+    // never auto-send an action with placeholder targets.
+    const input = $("input");
+    input.value = chip.dataset.template;
+    input.focus();
+    const ph = input.value.indexOf("[");
+    if (ph >= 0) input.setSelectionRange(ph, input.value.indexOf("]", ph) + 1);
+    input.classList.add("ring-2", "ring-amber-400");
+    setTimeout(() => input.classList.remove("ring-2", "ring-amber-400"), 1200);
+  } else {
+    send(chip.dataset.q);
+  }
+};
 $("send").onclick = () => send();
 $("input").addEventListener("keydown", e => { if (e.key === "Enter") send(); });
 

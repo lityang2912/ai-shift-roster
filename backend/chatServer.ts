@@ -210,6 +210,22 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    // ── local static assets (Tailwind, html2canvas — no CDN needed) ──────
+    if (req.method === "GET" && url.pathname.startsWith("/public/")) {
+      const safe = url.pathname.replace(/\\/g, "/").replace(/\.\./g, "");
+      const file = new URL(`.${safe}`, import.meta.url);
+      try {
+        const data = readFileSync(file);
+        res.setHeader("Content-Type", url.pathname.endsWith(".js") ? "application/javascript; charset=utf-8" : "text/plain");
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        res.statusCode = 200;
+        res.end(data);
+      } catch {
+        sendJson(res, 404, { error: "Not found" });
+      }
+      return;
+    }
+
     sendJson(res, 404, { error: "Not found" });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
