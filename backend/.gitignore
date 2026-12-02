@@ -5,3 +5,4 @@ dist/
 server.log
 server.log
 server.log
+*.log  
