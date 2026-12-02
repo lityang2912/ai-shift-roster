@@ -49,6 +49,28 @@ export const chatRoutes = [
         }
       }
       applyProposal(b.roster, proposal);
+      // add_staff: auto-provision a staff-portal login per hired person so the
+      // owner never has to open the back office. Credentials are returned in
+      // the response (shown once; password hash stored, never the plaintext).
+      const createdAccounts: { name: string; username: string; email: string | null; tempPassword: string }[] = [];
+      for (const action of proposal.actions) {
+        if (action.type !== "add_staff") continue;
+        const staffRecord = b.roster.staff.find((st) => st.name === action.name);
+        if (!staffRecord) continue;
+        const base = staffRecord.id;
+        let username = base;
+        let n = 1;
+        while (ctx.store.findUserByUsername(b.id, username)) username = `${base}-${++n}`;
+        const email = `${username}@staff.shiftcover.local`;
+        while (ctx.store.findUserByEmail(email)) void 0; // generated ids keep this unique
+        const tempPassword = `demo1234`;
+        ctx.store.createUser({
+          businessId: b.id, role: "staff", name: action.name, email,
+          username, password: tempPassword, staffId: staffRecord.id,
+        });
+        createdAccounts.push({ name: action.name, username, email, tempPassword });
+        ctx.store.notify(b, { userId: null, staffId: staffRecord.id, type: "info", message: `Staff account created for ${action.name} (${username}).` });
+      }
       // publish_roster needs the business record (published history +
       // notifications), so it executes here rather than inside applyProposal.
       if (proposal.actions.some((a) => a.type === "publish_roster")) {
@@ -73,7 +95,10 @@ export const chatRoutes = [
         .filter((e) => e.staffId === "unassigned")
         .map((e) => ({ entryId: e.id, shopId: e.shopId, shiftTemplateId: e.shiftTemplateId, date: e.date }));
       return {
-        reply: "Applied.",
+        reply: createdAccounts.length > 0
+          ? `Applied. New staff logins: ${createdAccounts.map((a) => `${a.name} → ${a.email} / ${a.tempPassword}`).join("; ")}`
+          : "Applied.",
+        createdAccounts,
         proposal,
         openSlots,
         roster: { weekStart: b.roster.weekStart, entries: b.roster.entries, warnings: rescanWarnings(b.roster) },

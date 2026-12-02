@@ -4,6 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
+import { rmSync } from "node:fs";
 import path from "node:path";
 
 const PORT = 4900 + Math.floor(Math.random() * 100);
@@ -35,7 +36,7 @@ async function api(method: string, p: string, opts: { token?: string; body?: any
 beforeAll(async () => {
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
-    env: { ...process.env, PORT: String(PORT) },
+    env: { ...process.env, PORT: String(PORT), DB_PATH: path.resolve(__dirname, "..", "data", `test-attachments-${PORT}.db.json`) },
     shell: true, // required on Windows (npx is a .cmd shim)
     stdio: "ignore",
   });
@@ -78,7 +79,8 @@ beforeAll(async () => {
   void st; void st2;
 });
 
-afterAll(() => { server?.kill(); });
+afterAll(() => {
+  rmSync(path.resolve(__dirname, "..", "data", "test-attachments-"+PORT+".db.json"), { force: true }); server?.kill(); });
 
 describe("F9 leave reason + attachments", () => {
   it("rejects an invalid reason category", async () => {

@@ -7,7 +7,7 @@ import { useRef, useState } from "react";
 import {
   Check, CircleHelp, RotateCcw, Send, Sparkles, X,
 } from "lucide-react";
-import { api, type ChatProposal } from "../api";
+import { api, type ChatAction, type ChatProposal } from "../api";
 import { useAuth } from "../auth";
 import {
   Badge, Button, Card, dayName, EmptyState, ErrorState, hhmm,
@@ -185,14 +185,11 @@ function ProposalCard({ proposal, suggestions, onApply, onReject, applying }: {
       </div>
       <p className="mb-2 text-slate-700">{proposal.summary}</p>
 
-      {/* Affected actions */}
+      {/* Affected actions — one human-readable line each */}
       <div className="mb-2 space-y-1">
         {proposal.actions.map((a, i) => (
           <div key={i} className="rounded bg-white px-2 py-1 text-slate-600">
-            <span className="font-medium text-navy-700">{a.type.replace("_", " ")}</span>
-            {a.type === "add" && ` — ${a.date} (${a.staffId ?? "open"})`}
-            {a.type === "apply_leave" && ` — ${a.staffId} on ${a.date}`}
-            {a.type === "swap" && " — exchange the two staff"}
+            <ActionLine action={a} />
           </div>
         ))}
       </div>
@@ -266,4 +263,48 @@ function ProposalCard({ proposal, suggestions, onApply, onReject, applying }: {
       {v.status === "blocked" && <p className="pt-1 text-[11px] text-red-600">Blocked by hard rules — adjust the request and try again.</p>}
     </div>
   );
+}
+
+
+// ── Human-readable action lines ─────────────────────────────────────────────
+function ActionLine({ action: a }: { action: ChatAction }) {
+  const label = <span className="font-medium text-navy-700">{a.type.replace("_", " ")}</span>;
+  switch (a.type) {
+    case "add_branch":
+      return <span>{label} — 🏢 {a.name} ({a.openTime}–{a.closeTime}){a.address ? ` · ${a.address}` : ""}</span>;
+    case "update_branch":
+      return <span>{label} — 🏢 {a.shopId}{a.name ? ` → name "${a.name}"` : ""}{a.openTime || a.closeTime ? ` → hours ${a.openTime ?? "?"}–${a.closeTime ?? "?"}` : ""}{a.address ? ` → address "${a.address}"` : ""}</span>;
+    case "delete_branch":
+      return <span>{label} — 🏢 {a.shopId} (branch and its templates removed)</span>;
+    case "add_staff":
+      return <span>{label} — 👤 {a.name} · shops: {a.shopIds.join(", ")}{a.maxHoursPerWeek ? ` · ${a.maxHoursPerWeek}h/wk` : ""}</span>;
+    case "update_staff":
+      return <span>{label} — 👤 {a.staffId}{a.name ? ` → name "${a.name}"` : ""}{a.shopIds ? ` → shops ${a.shopIds.join(", ")}` : ""}{a.maxHoursPerWeek !== undefined ? ` → ${a.maxHoursPerWeek}h/wk` : ""}</span>;
+    case "remove_staff":
+      return <span>{label} — 👤 {a.staffId} (deactivated, draft shifts cleared)</span>;
+    case "generate_roster":
+      return <span>{label} — 🔄 Re-run the scheduling engine for this week (pinned shifts kept)</span>;
+    case "publish_roster":
+      return <span>{label} — 📢 Publish the current draft to the staff portal</span>;
+    case "reject_leave":
+      return <span>{label} — 🚫 Refuse off-day request {a.requestId}</span>;
+    case "add":
+      return <span>{label} — shift on {a.date} at {a.shopId}{a.staffId ? ` → ${a.staffId}` : " (open slot)"}</span>;
+    case "remove":
+      return <span>{label} — shift {a.entryId}</span>;
+    case "move":
+      return <span>{label} — move {a.entryId}{a.toShopId ? ` → ${a.toShopId}` : ""}{a.date ? ` @ ${a.date}` : ""}</span>;
+    case "swap":
+      return <span>{label} — exchange the two staff</span>;
+    case "change_break":
+      return <span>{label} — {a.entryId} → {a.breakStart != null ? `${String(Math.floor(a.breakStart / 60)).padStart(2, "0")}:${String(a.breakStart % 60).padStart(2, "0")}–${String(Math.floor((a.breakEnd ?? 0) / 60)).padStart(2, "0")}:${String((a.breakEnd ?? 0) % 60).padStart(2, "0")}` : "cleared"}</span>;
+    case "apply_leave":
+      return <span>{label} — {a.staffId} on {a.date}{a.reason ? ` (${a.reason})` : ""} + ranked replacements</span>;
+    case "approve_leave":
+      return <span>{label} — approve {a.requestId} (engine re-allocates)</span>;
+    case "deny_leave":
+      return <span>{label} — deny {a.requestId}</span>;
+    default:
+      return <span>{label}</span>;
+  }
 }

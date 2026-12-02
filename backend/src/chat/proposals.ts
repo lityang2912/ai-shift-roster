@@ -865,9 +865,6 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
     const open = hhmmToMin(openTime);
     const close = hhmmToMin(closeTime);
     const total = close - open;
-    // Two overlapping shifts split the day near the middle with a 30-min
-    // overlap so handover is covered; single shift when the day is short.
-    const mid = open + Math.floor(total / 2);
     const mk = (id: string, nm: string, start: number, end: number, winStart: number, winEnd: number): ShiftTemplate => ({
       id, shopId, name: nm, start, end,
       breakName: end <= 780 ? "Lunch" : "Dinner",
@@ -878,13 +875,28 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
       const winStart = Math.min(open + 2 * 60, close - 60);
       return [mk(`${prefix}-main`, "Main", open, close, winStart, Math.min(winStart + 2 * 60, close))];
     }
-    const aEnd = Math.min(mid + 90, close - 30);
-    const bStart = Math.max(mid - 90, open + 30);
+    // Handover-shift design (V12): two shifts overlap by ~3h and BOTH break
+    // windows sit inside that overlap so a single-person shop is never empty,
+    // with every work stretch ≤ 5 h (rule 8) and each shift ≤ 8 h/day (rule 4):
+    //   morning  open … morningBreak+3h   — break at open+4.5h (evening just arrived)
+    //   evening  morningBreak … close     — break at close-4.5h  (morning still covering)
+    // e.g. 10:00-22:00 → morning 10:00-17:30 (break 14:30-15:00),
+    //      evening 14:30-22:00 (break 17:00-17:30).
+    const morningBreak = open + Math.min(270, Math.floor(total / 2) - 60);
+    const eveningStart = morningBreak;
+    const eveningBreak = Math.max(morningBreak + 120, close - 270);
+    // Morning covers until the evening person's break ENDS (17:30 for 10-22):
+    // shifts stay 7.5h so six working days = exactly 45h (statutory cap).
+    const morningEnd = Math.min(eveningBreak + 30, close);
     return [
-      mk(`${prefix}-morning`, "Morning", open, aEnd, open + 2 * 60, Math.min(open + 4 * 60, aEnd - 30)),
-      mk(`${prefix}-evening`, "Evening", bStart, close, bStart + 30, Math.max(bStart + 30, close - 2 * 60)),
+      mk(`${prefix}-morning`, "Morning", open, morningEnd, morningBreak, morningBreak + 30),
+      mk(`${prefix}-evening`, "Evening", eveningStart, close, eveningBreak, eveningBreak + 30),
     ];
   };
+
+
+
+
   for (const action of proposal.actions) {
     switch (action.type) {
       case "add_branch": {

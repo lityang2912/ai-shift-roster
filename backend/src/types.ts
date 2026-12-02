@@ -30,6 +30,8 @@ export interface Shop {
   id: ShopId;
   name: string;
   colour: string;
+  /** Street address (optional; shown in branch management). */
+  address?: string;
   /** Opening hours per weekday; a shift must fit inside its shop's opening window. */
   openingHours: Record<Weekday, { open: MinuteOfDay; close: MinuteOfDay }>;
   /** Every 30-min slot must have at least this many people working (not on break). */
