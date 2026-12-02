@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 import { createRosterState } from "../src/chat/rosterStore";
-import { resolveIntents, validateActions, simulate, rankReplacements, applyProposal, assignStaffToProposal } from "../src/chat/proposals";
+import { resolveIntents, validateActions, simulate, rankReplacements, applyProposal, assignStaffToProposal, undoLastProposal } from "../src/chat/proposals";
 import type { ChatAction } from "../src/chat/types";
 
 describe("resolveIntents", () => {
@@ -237,5 +237,68 @@ describe("apply_leave intent & break planning", () => {
       (e) => e.id.startsWith("proposed-") && e.shiftTemplateId === "a-evening" && e.date === "2026-12-11",
     )!;
     expect(replacement.breakStart).toBe(originalBreak);
+  });
+});
+
+describe("change remarks, audit log & 'can't work' filtering", () => {
+  it("replacement gets a 🔄 change note naming the replaced staff", () => {
+    const state = createRosterState();
+    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-a" && e.shiftTemplateId === "a-evening")!;
+    const actions: ChatAction[] = [
+      { type: "remove", entryId: entry.id },
+      { type: "add", shopId: entry.shopId, shiftTemplateId: entry.shiftTemplateId, date: entry.date },
+    ];
+    const proposal = {
+      id: "p-note", createdAt: new Date().toISOString(), summary: "replace",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    const replacement = state.entries.find((e) => e.id.startsWith("proposed-") && e.date === "2026-12-11")!;
+    expect(replacement.changeNote).toContain("🔄");
+    expect(replacement.changeNote).toContain(state.staff.find((s) => s.id === entry.staffId)!.name); // original staff named
+  });
+
+  it("swap stamps ⇄ notes on both entries", () => {
+    const state = createRosterState();
+    const [a, b] = state.entries;
+    const actions: ChatAction[] = [{ type: "swap", entryIdA: a!.id, entryIdB: b!.id }];
+    const proposal = {
+      id: "p-swapnote", createdAt: new Date().toISOString(), summary: "swap",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    const ea = state.entries.find((e) => e.id === a!.id)!;
+    const eb = state.entries.find((e) => e.id === b!.id)!;
+    expect(ea.changeNote).toContain("⇄");
+    expect(ea.changeNote).toContain(state.staff.find((s) => s.id === eb.staffId)!.name); // swapped partner named
+    expect(eb.changeNote).toContain("⇄");
+  });
+
+  it("apply_leave removes the staff from replacement ranking (can't-work bug)", () => {
+    const state = createRosterState();
+    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-a" && e.shiftTemplateId === "a-evening")!;
+    const actions: ChatAction[] = [
+      { type: "apply_leave", staffId: entry.staffId, date: entry.date, reason: "unavailable" },
+      { type: "add", shopId: entry.shopId, shiftTemplateId: entry.shiftTemplateId, date: entry.date },
+    ];
+    const ranked = rankReplacements(state, actions);
+    expect(ranked).toHaveLength(1);
+    expect(ranked[0]!.rankedStaffIds).not.toContain(entry.staffId);
+  });
+
+  it("audit log records applied proposals and undo restores the roster", () => {
+    const state = createRosterState();
+    const before = state.entries.map((e) => ({ ...e }));
+    const actions: ChatAction[] = [{ type: "remove", entryId: state.entries[0]!.id }];
+    const proposal = {
+      id: "p-audit", createdAt: new Date().toISOString(), summary: "remove one",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    expect(state.entries.length).toBe(before.length - 1);
+    const undone = undoLastProposal(state);
+    expect(undone?.summary).toBe("remove one");
+    expect(state.entries.length).toBe(before.length);
+    expect(state.entries[0]!.id).toBe(before[0]!.id);
   });
 });

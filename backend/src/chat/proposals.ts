@@ -428,21 +428,26 @@ export function rankReplacements(
   actions: ChatAction[],
 ): { shopId: string; shiftTemplateId: string; date: string; rankedStaffIds: string[] }[] {
   const draft = simulate(state, actions, []);
-  // Staff removed by this proposal must not be recommended back into the same
-  // open shift (e.g. "replace Nurul" should not rank Nurul first).
-  const removedStaffIds = new Set(
-    actions
-      .filter((a) => a.type === "remove")
-      .map((a) => state.entries.find((e) => e.id === a.entryId)?.staffId)
-      .filter((id): id is string => Boolean(id)),
-  );
+  // Staff removed OR marked unavailable by this proposal must not be
+  // recommended back into the same open shift (e.g. "replace Nurul" or
+  // "Nurul can't work" should never rank Nurul as her own replacement).
+  const removedStaffIds = new Set<string>();
+  for (const a of actions) {
+    if (a.type === "remove") {
+      const removed = state.entries.find((e) => e.id === a.entryId);
+      if (removed) removedStaffIds.add(removed.staffId);
+    }
+    if (a.type === "apply_leave") removedStaffIds.add(a.staffId);
+  }
   const openSlots = draft.filter((e) => e.staffId === "unassigned");
   const out: { shopId: string; shiftTemplateId: string; date: string; rankedStaffIds: string[] }[] = [];
 
   for (const slot of openSlots) {
     const template = state.shiftTemplates.find((t) => t.id === slot.shiftTemplateId);
     if (!template) continue;
-    const ctx = buildContext(state.business, state.shops, state.staff, state.offDayRequests);
+    // Rule-check against the DRAFT leave records so a staff granted leave in
+    // this very proposal is excluded per-date.
+    const ctx = buildContext(state.business, state.shops, state.staff, draftOffDayRequests);
     const ranked = state.staff
       .filter(
         (s) =>
@@ -597,20 +602,122 @@ export function assignStaffToProposal(state: RosterState, proposal: ChatProposal
 }
 
 /** Apply a pending proposal to the live roster state (called only from /apply). */
+const nameOf = (state: RosterState, staffId: string): string =>
+  state.staff.find((s) => s.id === staffId)?.name ?? staffId;
+
+/** Build human-readable change remarks for every entry this proposal touched. */
+function stampChangeNotes(state: RosterState, proposal: ChatProposal): void {
+  const before = proposal.beforeEntries ?? [];
+  for (const action of proposal.actions) {
+    switch (action.type) {
+      case "remove": {
+        const removed = before.find((e) => e.id === action.entryId);
+        if (removed) {
+          // A matching replacement in the same slot reads as 替班; a bare
+          // removal reads as covered elsewhere.
+          const replacement = state.entries.find(
+            (e) =>
+              e.id.startsWith("proposed-") &&
+              e.shopId === removed.shopId &&
+              e.shiftTemplateId === removed.shiftTemplateId &&
+              e.date === removed.date,
+          );
+          if (replacement) {
+            replacement.changeNote = `🔄 替班（原 ${nameOf(state, removed.staffId)} 临时不能上班）`;
+          }
+        }
+        break;
+      }
+      case "apply_leave": {
+        // Leave that removes a shift with a replacement in the same slot is a
+        // substitution, not just a ➕.
+        for (const e of state.entries) {
+          if (!e.id.startsWith("proposed-")) continue;
+          const removedHere = before.find(
+            (b) =>
+              b.staffId === action.staffId &&
+              b.date === action.date &&
+              b.shopId === e.shopId &&
+              b.shiftTemplateId === e.shiftTemplateId,
+          );
+          if (removedHere) {
+            e.changeNote = `🔄 替班（原 ${nameOf(state, action.staffId)} 临时不能上班）`;
+          }
+        }
+        break;
+      }
+      case "swap": {
+        const a = before.find((e) => e.id === action.entryIdA);
+        const b = before.find((e) => e.id === action.entryIdB);
+        // The note names who USED to hold this slot (the previous occupant).
+        if (a) {
+          const ea = state.entries.find((e) => e.id === a.id);
+          if (ea) ea.changeNote = `⇄ 与 ${nameOf(state, a.staffId)} 对调班次`;
+        }
+        if (b) {
+          const eb = state.entries.find((e) => e.id === b.id);
+          if (eb) eb.changeNote = `⇄ 与 ${nameOf(state, b.staffId)} 对调班次`;
+        }
+        break;
+      }
+      case "change_break": {
+        const e = state.entries.find((x) => x.id === action.entryId);
+        if (e) e.changeNote = `☕ 休息时间已手动调整`;
+        break;
+      }
+      case "add": {
+        const added = state.entries.find(
+          (x) =>
+            x.id.startsWith("proposed-") &&
+            x.shopId === action.shopId &&
+            x.shiftTemplateId === action.shiftTemplateId &&
+            x.date === action.date,
+        );
+        if (added && !added.changeNote) added.changeNote = `➕ 临时增补班次`;
+        break;
+      }
+      case "move": {
+        const e = state.entries.find((x) => x.id === action.entryId);
+        if (e) e.changeNote = `📍 班次已调整`;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  proposalId: string;
+  summary: string;
+  /** Entries before the change (for undo). */
+  beforeEntries: RosterEntry[];
+  /** Off-day requests before the change. */
+  beforeRequests: OffDayRequest[];
+  /** Entries after the change. */
+  afterEntries: RosterEntry[];
+}
+
+/** In-memory audit trail of applied proposals (newest last). */
+export const auditLog: AuditEntry[] = [];
+
+let auditSeq = 0;
+
 export function applyProposal(state: RosterState, proposal: ChatProposal): void {
   if (proposal.status !== "pending") throw new Error(`Proposal ${proposal.id} is ${proposal.status}`);
   if (proposal.validation.status === "blocked") {
     throw new Error("Proposal is blocked by hard rules and cannot be applied");
   }
+  proposal.beforeEntries = state.entries.map((e) => ({ ...e }));
+  const beforeRequests = state.offDayRequests.map((r) => ({ ...r }));
+
   state.entries = simulate(state, proposal.actions, []).map((e) => ({ ...e }));
   // Replacement shifts inherit the removed shift's break when it is still
   // legal for the same template; everything else gets planBreaks().
   inheritBreaksForReplacements(state, proposal);
   planBreaksForNewEntries(state, proposal);
-  // Open "add" slots the owner confirmed without picking a person stay as
-  // replacement placeholders awaiting assignment.
-  const hasOpenAdd = proposal.actions.some((a) => a.type === "add" && !a.staffId);
-  void hasOpenAdd; // reserved: the server reports open slots back to the frontend
   // Rule-breaking-but-accepted edits get pinned so regeneration keeps them.
   if (proposal.validation.status === "warning") {
     state.entries = state.entries.map((e) =>
@@ -619,12 +726,32 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
         : e,
     );
   }
+  stampChangeNotes(state, proposal);
   // simulate() already applied approve/deny/apply_leave to the draft requests
   // copy — commit that copy as the new live leave state.
   state.offDayRequests = draftOffDayRequests.map((r) => ({ ...r }));
   // Re-scan soft warnings on the new roster.
   state.warnings = rescanWarnings(state);
   proposal.status = "applied";
+  auditLog.push({
+    id: `audit-${++auditSeq}`,
+    at: new Date().toISOString(),
+    proposalId: proposal.id,
+    summary: proposal.summary,
+    beforeEntries: proposal.beforeEntries,
+    beforeRequests,
+    afterEntries: state.entries.map((e) => ({ ...e })),
+  });
+}
+
+/** Undo the most recent applied proposal (restores entries + leave records). */
+export function undoLastProposal(state: RosterState): AuditEntry | undefined {
+  const last = auditLog.pop();
+  if (!last) return undefined;
+  state.entries = last.beforeEntries.map((e) => ({ ...e }));
+  state.offDayRequests = last.beforeRequests.map((r) => ({ ...r }));
+  state.warnings = rescanWarnings(state);
+  return last;
 }
 
 export function weekdayName(date: string): string {

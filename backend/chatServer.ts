@@ -24,7 +24,7 @@ import { readFileSync, existsSync } from "node:fs";
   }
 })();
 import { handleChatMessage } from "./src/chat/chatService";
-import { applyProposal, assignStaffToProposal } from "./src/chat/proposals";
+import { applyProposal, assignStaffToProposal, undoLastProposal, auditLog } from "./src/chat/proposals";
 import { createRosterState, rescanWarnings, type RosterState } from "./src/chat/rosterStore";
 import { whatsappRoster } from "./src/chat/whatsapp";
 import type { ChatProposal, ChatResponse, RosterSnapshot } from "./src/chat/types";
@@ -141,6 +141,43 @@ const server = createServer(async (req, res) => {
       sendJson(res, 200, { proposals: [...proposals.values()] });
       return;
     }
+    // ── POST /api/chat/undo — revert the last applied proposal ───────────
+    if (req.method === "POST" && url.pathname === "/api/chat/undo") {
+      const undone = undoLastProposal(state);
+      if (!undone) {
+        sendJson(res, 409, { error: "Nothing to undo" });
+        return;
+      }
+      sendJson(res, 200, { reply: `Undid: ${undone.summary}`, undone: undone.id, roster: snapshot(state) });
+      return;
+    }
+
+    // ── GET /api/chat/audit — change history ─────────────────────────────
+    if (req.method === "GET" && url.pathname === "/api/chat/audit") {
+      sendJson(res, 200, {
+        audit: auditLog.map((a) => ({
+          id: a.id,
+          at: a.at,
+          proposalId: a.proposalId,
+          summary: a.summary,
+          changed: a.afterEntries.filter((e) => e.changeNote).map((e) => ({
+            entryId: e.id, staffId: e.staffId, date: e.date, note: e.changeNote,
+          })),
+        })),
+      });
+      return;
+    }
+
+    // ── POST /api/chat/reset — regenerate the demo week ──────────────────
+    if (req.method === "POST" && url.pathname === "/api/chat/reset") {
+      const fresh = createRosterState(42);
+      Object.assign(state, fresh);
+      proposals.clear();
+      auditLog.length = 0;
+      sendJson(res, 200, { reply: "Roster reset to the generated demo week.", roster: snapshot(state) });
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/chat/export/whatsapp") {
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.setHeader("Access-Control-Allow-Origin", "*");

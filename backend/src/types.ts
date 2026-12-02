@@ -108,6 +108,8 @@ export interface RosterEntry {
   status: EntryStatus;
   pinned: boolean;
   ruleWarning: boolean;
+  /** How this entry came to differ from the generated roster (AI/manual edits). */
+  changeNote?: string;
 }
 
 export interface Warning {

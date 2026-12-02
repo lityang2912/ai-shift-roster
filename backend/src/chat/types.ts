@@ -28,6 +28,8 @@ export interface ChatProposal {
   /** Draft of the roster after applying (only present when validation.status === "ok" or "warning"). */
   preview?: { entries: RosterEntry[]; warnings: Warning[] };
   status: "pending" | "applied" | "rejected" | "expired";
+  /** Snapshot of the entries before apply (set by applyProposal, for undo). */
+  beforeEntries?: RosterEntry[];
 }
 
 export interface ProposalValidation {

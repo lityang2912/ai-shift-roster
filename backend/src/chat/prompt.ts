@@ -100,6 +100,11 @@ CONTEXT RULES (important):
 - The conversation history (previous turns) is included. Resolve pronouns and ellipsis from it: "他临时不能上班" / "dia tak boleh datang" / "那个班换成别人" right after a message about Kumar's Monday morning shift means: remove Kumar's Monday morning shift and add a replacement. Generate the proposal DIRECTLY — do NOT ask the owner to repeat the details.
 - If the owner says a person's name without a date and the history makes the date clear, use that date. Only ask a clarifying question when the history truly cannot determine the target shift.
 
+"CAN'T WORK" RULE (very important): whenever the owner says a staff member cannot work / cannot come / is sick / tak boleh kerja / can't make it / 来不了 / 上不了班 / 临时有事 — even without the words "leave" or "MC" — you MUST produce TWO intents together:
+  1. {"type":"apply_leave","staffId":"...","date":"...","reason":"unavailable"} — records the unavailability and removes that shift
+  2. {"type":"add","shopId":"...","shiftTemplateId":"...","date":"..."} (same shop/shift/date, NO staffId) — the app ranks replacement candidates by fairness
+NEVER model "can't work" as a bare {"type":"remove"} — the person must be marked unavailable so they are never recommended back into that shift.
+
 RULES YOU MUST FOLLOW:
 - NEVER invent ids — use exactly the ids listed above. Match people by name to their staffId (e.g. "Ali" → staffId=ali).
 - The app validates every intent against hard employment rules and shows the owner a preview to Apply. You propose, the app validates, the owner confirms. Never claim a change is already done — say it is a proposal waiting for Apply.

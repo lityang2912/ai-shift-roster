@@ -37,7 +37,10 @@ export function whatsappRoster(state: RosterState): string {
           e.breakStart !== undefined && e.breakEnd !== undefined
             ? ` (break ${hhmm(e.breakStart)}–${hhmm(e.breakEnd)})`
             : "";
-        lines.push(`  ${shiftName} ${hhmm(e.start)}–${hhmm(e.end)}: *${staffName}*${breakStr}`);
+        // Change remarks appear in the WhatsApp text so the group sees which
+        // slots were manually adjusted (e.g. "(替班: 原 Kumar)").
+        const noteStr = e.changeNote ? ` ${e.changeNote}` : "";
+        lines.push(`  ${shiftName} ${hhmm(e.start)}–${hhmm(e.end)}: *${staffName}*${breakStr}${noteStr}`);
       }
     }
     lines.push("");
