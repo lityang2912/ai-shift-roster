@@ -45,8 +45,9 @@ export default function App() {
       <Route path="/staff-login" element={<StaffLoginPage />} />
       <Route path="/change-password" element={<Protected><ChangePasswordPage /></Protected>} />
 
-      {/* Owner area */}
+      {/* Owner area — AI Assistant is the core entry */}
       <Route element={<OwnerOnly><OwnerLayout /></OwnerOnly>}>
+        <Route index element={<Navigate to="/ai" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/roster" element={<RosterPage />} />
         <Route path="/ai" element={<AiAssistantPage />} />

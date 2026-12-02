@@ -302,3 +302,76 @@ describe("change remarks, audit log & 'can't work' filtering", () => {
     expect(state.entries[0]!.id).toBe(before[0]!.id);
   });
 });
+
+describe("add_staff & generate_roster intents", () => {
+  it("single add_staff resolves, applies, and lands in staff settings", () => {
+    const state = createRosterState();
+    const before = state.staff.length;
+    const actions: ChatAction[] = [{ type: "add_staff", name: "Test Person", shopIds: ["shop-a"] }];
+    const proposal = {
+      id: "p-hire", createdAt: new Date().toISOString(), summary: "hire Test Person",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    expect(state.staff.length).toBe(before + 1);
+    const hired = state.staff.find((s) => s.name === "Test Person")!;
+    expect(hired.allowedShopIds).toEqual(["shop-a"]);
+    expect(hired.homeShopId).toBe("shop-a");
+    expect(hired.maxHoursPerWeek).toBeUndefined(); // business default (45) applies at scheduling time
+    expect(state.entries.length).toBeGreaterThan(0); // roster untouched
+  });
+
+  it("batch add_staff hires several staff in one apply", () => {
+    const state = createRosterState();
+    const before = state.staff.length;
+    const actions: ChatAction[] = [
+      { type: "add_staff", name: "New Guy A", shopIds: ["shop-b"], maxHoursPerWeek: 30 },
+      { type: "add_staff", name: "New Guy B", shopIds: ["shop-c"] },
+    ];
+    const proposal = {
+      id: "p-batchhire", createdAt: new Date().toISOString(), summary: "hire 2",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    expect(state.staff.length).toBe(before + 2);
+    expect(state.staff.find((s) => s.name === "New Guy A")!.maxHoursPerWeek).toBe(30);
+    expect(state.staff.find((s) => s.name === "New Guy B")!.homeShopId).toBe("shop-c");
+  });
+
+  it("undo restores the staff list after a hire", () => {
+    const state = createRosterState();
+    const before = state.staff.map((s) => s.id);
+    const actions: ChatAction[] = [{ type: "add_staff", name: "Undo Me", shopIds: ["shop-a"] }];
+    const proposal = {
+      id: "p-hireundo", createdAt: new Date().toISOString(), summary: "hire + undo",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    expect(state.staff.some((s) => s.name === "Undo Me")).toBe(true);
+    undoLastProposal(state);
+    expect(state.staff.map((s) => s.id)).toEqual(before);
+  });
+
+  it("resolver rejects duplicates and unknown shops, and asks which shop when ambiguous", () => {
+    const state = createRosterState();
+    const dup = resolveIntents(state, [{ type: "add_staff", name: "Ali", shopIds: ["shop-a"] }]);
+    expect(dup.issues[0]!.message).toContain("already exists");
+    const badShop = resolveIntents(state, [{ type: "add_staff", name: "Newbie", shopIds: ["shop-z"] }]);
+    expect(badShop.issues[0]!.message).toContain("Unknown shop");
+    const ambiguous = resolveIntents(state, [{ type: "add_staff", name: "Newbie" }]);
+    expect(ambiguous.issues[0]!.message).toContain("Which shop");
+  });
+
+  it("generate_roster re-runs the engine on apply", () => {
+    const state = createRosterState();
+    const beforeCount = state.entries.length;
+    state.entries = state.entries.slice(0, 5); // simulate a mangled draft
+    const actions: ChatAction[] = [{ type: "generate_roster" }];
+    const proposal = {
+      id: "p-regen", createdAt: new Date().toISOString(), summary: "regenerate",
+      actions, validation: validateActions(state, actions), status: "pending" as const,
+    };
+    applyProposal(state, proposal);
+    expect(state.entries.length).toBeGreaterThan(beforeCount - 5);
+  });
+});

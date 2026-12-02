@@ -158,6 +158,7 @@ function recordAudit(b: BusinessData, proposal: ChatProposal): void {
     beforeEntries: proposal.beforeEntries ?? [],
     beforeRequests: [],
     afterEntries: b.roster.entries.map((e) => ({ ...e })),
+    beforeStaff: proposal.beforeStaff,
   });
 }
 

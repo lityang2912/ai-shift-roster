@@ -14,6 +14,10 @@ export type ChatAction =
   | { type: "change_break"; entryId: string; breakStart?: number | null; breakEnd?: number | null }
   /** Owner-granted leave ("Ali 明天拿 MC"): one staff, one date. */
   | { type: "apply_leave"; staffId: StaffId; date: string; reason?: string }
+  /** Hire one or more staff (batch = several of these in one proposal). */
+  | { type: "add_staff"; name: string; shopIds: ShopId[]; maxHoursPerWeek?: number }
+  /** Re-run the scheduling engine for the current draft week. */
+  | { type: "generate_roster" }
   | { type: "approve_leave"; requestId: string } // approved leave → suggests ranked replacements
   | { type: "deny_leave"; requestId: string };
 
@@ -30,6 +34,8 @@ export interface ChatProposal {
   status: "pending" | "applied" | "rejected" | "expired";
   /** Snapshot of the entries before apply (set by applyProposal, for undo). */
   beforeEntries?: RosterEntry[];
+  /** Snapshot of the staff list before apply (set when the proposal hires staff). */
+  beforeStaff?: import("../types").Staff[];
 }
 
 export interface ProposalValidation {

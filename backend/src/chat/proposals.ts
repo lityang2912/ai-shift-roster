@@ -11,6 +11,7 @@ import type {
 } from "../types";
 import type { ChatAction, ChatProposal, ProposalIssue, ProposalValidation } from "./types";
 import { buildContext, checkAssignment, breakIsLegal, legalBreakStarts } from "../rules";
+import { generateRoster } from "../generate";
 import { planBreaks } from "../breaks";
 import { scoreCandidate } from "../fairness";
 import { minutesToHHMM, weekdayOf } from "../time";
@@ -92,6 +93,40 @@ export function resolveIntents(state: RosterState, intents: unknown): ResolveRes
           const staffId = requiredId(state.staff.map((s) => s.id), intent["staffId"], "staffId");
           const date = requiredDate(intent["date"]);
           actions.push({ type: "apply_leave", staffId, date, reason: intent["reason"] ? String(intent["reason"]) : undefined });
+          break;
+        }
+        case "add_staff": {
+          const name = String(intent["name"] ?? "").trim();
+          if (!name) throw new Error("add_staff requires a name");
+          if (name.length > 60) throw new Error("name too long (max 60)");
+          if (state.staff.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
+            throw new Error(`Staff "${name}" already exists`);
+          }
+          // Resolve shops: explicit list wins; single-shop businesses default
+          // to that shop; otherwise the owner must say which shop.
+          let shopIds = Array.isArray(intent["shopIds"])
+            ? (intent["shopIds"] as unknown[]).map(String)
+            : typeof intent["shopId"] === "string" && intent["shopId"]
+              ? [String(intent["shopId"])]
+              : [];
+          const valid = new Set(state.shops.filter((x) => !x.removedAt).map((x) => x.id));
+          if (shopIds.length > 0) {
+            const bad = shopIds.filter((id) => !valid.has(id));
+            if (bad.length > 0) throw new Error(`Unknown shop(s): ${bad.join(", ")}`);
+          } else if (valid.size === 1) {
+            shopIds = [...valid];
+          } else {
+            throw new Error(`Which shop(s) should ${name} work at? (${[...valid].join(", ")})`);
+          }
+          const maxHours = intent["maxHoursPerWeek"] === undefined ? undefined : Number(intent["maxHoursPerWeek"]);
+          if (maxHours !== undefined && (!Number.isFinite(maxHours) || maxHours < 1 || maxHours > 168)) {
+            throw new Error("maxHoursPerWeek must be 1-168");
+          }
+          actions.push({ type: "add_staff", name, shopIds, maxHoursPerWeek: maxHours });
+          break;
+        }
+        case "generate_roster": {
+          actions.push({ type: "generate_roster" });
           break;
         }
         case "approve_leave":
@@ -698,6 +733,8 @@ export interface AuditEntry {
   beforeRequests: OffDayRequest[];
   /** Entries after the change. */
   afterEntries: RosterEntry[];
+  /** Staff list before the change (present when the proposal hired staff). */
+  beforeStaff?: import("../types").Staff[];
 }
 
 /** In-memory audit trail of applied proposals (newest last). */
@@ -712,8 +749,44 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
   }
   proposal.beforeEntries = state.entries.map((e) => ({ ...e }));
   const beforeRequests = state.offDayRequests.map((r) => ({ ...r }));
+  const beforeStaff = JSON.parse(JSON.stringify(state.staff)) as RosterState["staff"];
 
   state.entries = simulate(state, proposal.actions, []).map((e) => ({ ...e }));
+  // add_staff writes into staff settings (batch = several intents); a snapshot
+  // is kept so undo can restore the pre-hire roster AND staff list.
+  proposal.beforeStaff = beforeStaff;
+  for (const action of proposal.actions) {
+    if (action.type !== "add_staff") continue;
+    state.staff.push({
+      id: action.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || makeEntryId(),
+      name: action.name,
+      phone: "",
+      type: "full_time",
+      homeShopId: action.shopIds[0]!,
+      allowedShopIds: [...action.shopIds],
+      fixedOffDay: null,
+      // Personal weekly cap: only set when the owner specified one, else the
+      // business default (rules.ts fallback) applies.
+      maxHoursPerWeek: action.maxHoursPerWeek,
+      availability: [],
+      active: true,
+    } as RosterState["staff"][number]);
+  }
+  // generate_roster re-runs the engine over the current draft (pinned kept).
+  if (proposal.actions.some((a) => a.type === "generate_roster")) {
+    const result = generateRoster({
+      weekStart: state.weekStart,
+      business: state.business,
+      shops: state.shops,
+      shiftTemplates: state.shiftTemplates,
+      staff: state.staff,
+      offDayRequests: state.offDayRequests,
+      pinnedEntries: state.entries.filter((e) => e.pinned),
+      seed: state.seed + 1,
+    });
+    state.entries = result.entries;
+    state.warnings = result.warnings;
+  }
   // Replacement shifts inherit the removed shift's break when it is still
   // legal for the same template; everything else gets planBreaks().
   inheritBreaksForReplacements(state, proposal);
@@ -741,15 +814,19 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
     beforeEntries: proposal.beforeEntries,
     beforeRequests,
     afterEntries: state.entries.map((e) => ({ ...e })),
+    beforeStaff: proposal.beforeStaff,
   });
 }
 
-/** Undo the most recent applied proposal (restores entries + leave records). */
+/** Undo the most recent applied proposal (restores entries, leave records AND staff list). */
 export function undoLastProposal(state: RosterState): AuditEntry | undefined {
   const last = auditLog.pop();
   if (!last) return undefined;
   state.entries = last.beforeEntries.map((e) => ({ ...e }));
   state.offDayRequests = last.beforeRequests.map((r) => ({ ...r }));
+  if (last.beforeStaff && last.beforeStaff.length > 0) {
+    state.staff = JSON.parse(JSON.stringify(last.beforeStaff));
+  }
   state.warnings = rescanWarnings(state);
   return last;
 }

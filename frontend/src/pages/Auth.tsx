@@ -37,7 +37,7 @@ export function OwnerLoginPage() {
   const [busy, setBusy] = useState(false);
   const run = useAction();
 
-  if (user) return <Navigate to={location.state?.from ?? "/dashboard"} replace />;
+  if (user) return <Navigate to={location.state?.from ?? "/ai"} replace />;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,7 +46,7 @@ export function OwnerLoginPage() {
     setBusy(true);
     const ok = await run(async () => { await loginOwner(email, password); });
     setBusy(false);
-    if (ok) navigate("/dashboard");
+    if (ok) navigate("/ai");
   };
 
   return (
@@ -87,7 +87,7 @@ export function OwnerRegisterPage() {
       await registerOwner({ name: form.name, email: form.email, password: form.password, businessName: form.businessName });
     }, "Business created");
     setBusy(false);
-    if (ok) navigate("/dashboard");
+    if (ok) navigate("/ai");
   };
 
   return (

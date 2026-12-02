@@ -5,7 +5,7 @@
 
 import { useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowRight, Check, CircleHelp, RotateCcw, Send, Sparkles, X,
+  Check, CircleHelp, RotateCcw, Send, Sparkles, X,
 } from "lucide-react";
 import { api, type ChatProposal } from "../api";
 import { useAuth } from "../auth";
@@ -97,7 +97,7 @@ export function AiAssistantPage() {
   if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
 
   return (
-    <div className="flex h-[calc(100vh-6rem)] flex-col gap-3 lg:flex-row">
+    <div className="flex h-[calc(100vh-3.5rem)] min-h-0 flex-col gap-3 overflow-hidden lg:flex-row">
       {/* Chat column */}
       <Card className="flex min-h-0 flex-1 flex-col !p-0" title={<span className="flex items-center gap-2"><Sparkles size={14} className="text-navy-500" /> AI Assistant</span>}
         actions={chatHealth && <Badge tone={chatHealth.ilmu.configured ? "green" : "amber"}>{chatHealth.ilmu.configured ? `ILMU: ${chatHealth.ilmu.model}` : "ILMU key not set"}</Badge>}>
@@ -132,34 +132,6 @@ export function AiAssistantPage() {
             )}
           </div>
           {error && <div className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>}
-          {/* Quick-command chips (Yicheng's console): query chips send now,
-              action chips fill the template for the owner to complete. */}
-          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-3 pt-2">
-            {[
-              { label: "📊 Highest Hours?", cmd: "Who has the highest working hours this week?", send: true },
-              { label: "📋 Pending Leaves", cmd: "Show all pending off-day requests", send: true },
-              { label: "📲 WhatsApp Roster", cmd: "Generate the WhatsApp roster for this week", send: true },
-              { label: "🤒 Staff Leave / Cover", cmd: "[Staff Name] cannot work on [Day], find a replacement", send: false },
-              { label: "🔁 Swap Shifts", cmd: "Swap shifts between [Staff A] and [Staff B] on [Day]", send: false },
-              { label: "☕ Adjust Break", cmd: "Change [Staff Name]'s break on [Day] to [12:30-13:00]", send: false },
-            ].map((c) => {
-              const input_el = c.send ? null : null;
-              void input_el;
-              return (
-              <button key={c.label}
-                onClick={(e) => {
-                  if (c.send) { void send(c.cmd); return; }
-                  setInput(c.cmd);
-                  const el = (e.currentTarget.closest(".flex.min-h-0.flex-1.flex-col")?.querySelector("input") as HTMLInputElement | null) ?? null;
-                  el?.focus();
-                }}
-                disabled={sending}
-                className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] text-sky-700 transition-colors hover:bg-sky-100 disabled:opacity-50">
-                {c.label}
-              </button>
-              );
-            })}
-          </div>
           <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
             <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. Remove Ali's Monday shift / 把Ali的早班换成晚班" />
             <Button type="submit" loading={sending} disabled={!input.trim()}><Send size={14} /> Send</Button>
@@ -167,33 +139,21 @@ export function AiAssistantPage() {
         </div>
       </Card>
 
-      {/* Side rail: workflow + rules */}
-      <div className="w-full space-y-3 lg:w-72">
-        <Card title="Workflow">
-          <ol className="space-y-1.5 text-xs text-slate-600">
-            {["Your instruction (EN / BM / 中文)", "AI interprets into actions", "Backend validates hard rules", "Proposal preview", "You confirm", "Applied to draft"].map((s, i) => (
-              <li key={i} className="flex items-center gap-1.5">
-                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-navy-100 text-[10px] font-bold text-navy-700">{i + 1}</span>
-                {s}{i < 5 && <ArrowRight size={10} className="text-slate-300" />}
-              </li>
-            ))}
+      {/* Side rail (slim, collapsible — chat is the core workspace) */}
+      <div className="w-full space-y-3 lg:w-60 xl:w-64">
+        <details className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
+          <summary className="cursor-pointer text-xs font-semibold text-slate-500">ℹ️ How it works</summary>
+          <ol className="mt-2 space-y-1">
+            {["Instruction (EN / BM / 中文) → AI proposes → hard rules validated → you Apply"].map((t) => <li key={t}>{t}</li>)}
           </ol>
-        </Card>
-        <Card title="Guardrails">
-          <ul className="space-y-1.5 text-xs text-slate-600">
+          <ul className="mt-2 space-y-1">
             <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Nothing applies without your confirmation</li>
-            <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Pinned shifts are preserved</li>
             <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Blocked proposals cannot be applied</li>
-            <li className="flex gap-1.5"><AlertTriangle size={12} className="mt-0.5 text-amber-500" /> Published rosters are never silently overwritten</li>
-            <li className="flex gap-1.5"><RotateCcw size={12} className="mt-0.5 text-slate-400" /> Undo reverts the last AI-applied proposal</li>
           </ul>
-        </Card>
-        <Card title="Maintenance">
-          <Button variant="secondary" className="w-full" onClick={() => void undo()}>
-            <RotateCcw size={12} /> Undo last AI change
-          </Button>
-          <p className="mt-1.5 text-[10px] text-slate-400">Restores the roster from before the most recent AI proposal apply.</p>
-        </Card>
+        </details>
+        <Button variant="secondary" className="w-full" onClick={() => void undo()}>
+          <RotateCcw size={12} /> Undo last AI change
+        </Button>
       </div>
     </div>
   );
