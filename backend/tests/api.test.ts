@@ -33,7 +33,7 @@ async function api(method: string, path: string, opts: { token?: string; body?: 
 beforeAll(async () => {
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
-    env: { ...process.env, PORT: String(PORT) },
+    env: { ...process.env, PORT: String(PORT), DB_PATH: path.resolve(__dirname, "..", "data", `test-api-${PORT}.db.json`) },
     shell: true,
     stdio: "ignore",
   });

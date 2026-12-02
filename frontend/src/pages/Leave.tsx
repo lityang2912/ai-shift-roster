@@ -3,8 +3,8 @@
 // acceptance; owners may cancel unanswered requests.
 
 import { useCallback, useState } from "react";
-import { Ban, CalendarX2, RefreshCw, Send, Users } from "lucide-react";
-import { api, type OffDayRequest, type ReplacementRequest, type Staff } from "../api";
+import { Ban, CalendarX2, Eye, Paperclip, RefreshCw, Send, Users, X } from "lucide-react";
+import { api, type LeaveAttachment, type OffDayRequest, type ReplacementRequest, type Staff } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Loading,
   useAction, useEffectOnce, useToast,
@@ -20,8 +20,29 @@ export function LeavePage() {
   const [allocatingId, setAllocatingId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<ReplacementRequest | null>(null);
   const [busy, setBusy] = useState(false);
+  const [proofView, setProofView] = useState<{ url: string; fileName: string; mimeType: string } | null>(null);
+  const [proofLoading, setProofLoading] = useState(false);
   const toast = useToast();
   const run = useAction();
+
+  // Fetch a short-lived signed URL, then open the proof inline (image) or in a
+  // new tab (PDF). Private: only the owner can mint the URL (server-enforced).
+  const viewProof = async (att: LeaveAttachment) => {
+    setProofLoading(true);
+    try {
+      const { url } = await api.attachmentSignedUrl(att.id);
+      const abs = url.startsWith("/api") ? url : `/${url}`;
+      if (att.mimeType === "application/pdf") {
+        window.open(abs, "_blank", "noopener");
+      } else {
+        setProofView({ url: abs, fileName: att.fileName, mimeType: att.mimeType });
+      }
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : "Could not open the file");
+    } finally {
+      setProofLoading(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setError("");
@@ -111,9 +132,15 @@ export function LeavePage() {
                 <div>
                   <span className="font-medium text-navy-700">{staffName(r.staffId)}</span>
                   <span className="ml-2 text-slate-500">{dayName(r.date)} {r.date}</span>
+                  {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
                   {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
                 </div>
                 <div className="flex items-center gap-2">
+                  {(r.attachments?.length ?? 0) > 0 && (
+                    <Button variant="ghost" onClick={() => viewProof(r.attachments![0]!)} disabled={proofLoading}>
+                      <Eye size={12} /> View MC / Proof{r.attachments!.length > 1 ? ` (${r.attachments!.length})` : ""}
+                    </Button>
+                  )}
                   {r.status === "requested" && <Badge tone="amber">pending allocation</Badge>}
                   {r.status === "given" && <Badge tone="green">allocated</Badge>}
                   {r.status === "not_given" && <Badge tone="red">not given</Badge>}
@@ -159,6 +186,20 @@ export function LeavePage() {
           Workflow: owner selects replacement → request sent → staff accepts/declines → constraints revalidated → assignment confirmed. No automatic timeouts.
         </p>
       </Card>
+
+      {/* MC/proof image preview modal */}
+      {proofView && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setProofView(null)}>
+          <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-sm font-semibold text-navy-700"><Paperclip size={14} /> {proofView.fileName}</span>
+              <button onClick={() => setProofView(null)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><X size={16} /></button>
+            </div>
+            <img src={proofView.url} alt={proofView.fileName} className="max-h-[70vh] w-full rounded-lg object-contain" />
+            <p className="mt-2 text-[11px] text-slate-400">Private attachment — signed link expires in 60 s; never shown to other staff or sent to the AI.</p>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog open={cancelTarget !== null} busy={busy} title="Cancel replacement request?"
         message={cancelTarget ? `The request to ${staffName(cancelTarget.staffId)} for ${cancelTarget.date} will be cancelled. The slot stays open.` : ""}

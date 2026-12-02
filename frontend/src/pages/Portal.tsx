@@ -6,9 +6,9 @@
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CalendarDays, CalendarPlus, Check, ClipboardList, Download, LogOut, RefreshCw, Users, X,
+  CalendarDays, CalendarPlus, Check, ClipboardList, Download, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
-import { api, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
+import { api, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
 import { useAuth } from "../auth";
 import { whatsappShareUrl } from "../export";
 import {
@@ -182,17 +182,24 @@ export function PortalPage() {
         </Card>
       )}
 
+      {/* Request an off day (F9: optional reason + MC/proof attachment) */}
+      <OffDayRequestForm onDone={load} />
+
       {/* Off-day requests (engine allocation outcomes) */}
       <Card title="My off-day requests">
         {data.offdays.length === 0 ? (
-          <EmptyState title="No off-day requests" hint="Off-day requests are allocated automatically by the scheduling engine." />
+          <EmptyState title="No off-day requests" hint="Submit a request above; the scheduling engine allocates it automatically." />
         ) : (
           <div className="space-y-2">
             {data.offdays.map((r) => (
               <div key={r.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${r.status === "given" ? "border-emerald-200 bg-emerald-50" : r.status === "not_given" ? "border-red-200 bg-red-50" : "border-amber-200 bg-amber-50"}`}>
                 <div>
                   <span className="font-medium text-navy-700">{dayName(r.date)} {r.date}</span>
+                  {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
                   {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
+                  {(r.attachments?.length ?? 0) > 0 && (
+                    <span className="ml-2 text-[11px] text-slate-500"><Paperclip size={10} className="inline" /> {r.attachments!.length} file(s) attached</span>
+                  )}
                 </div>
                 <div className="text-xs">
                   {r.status === "requested" && <Badge tone="amber">awaiting allocation</Badge>}
@@ -252,5 +259,80 @@ export function PortalPage() {
         onConfirm={respond}
         onCancel={() => setConfirm(null)} />
     </div>
+  );
+}
+
+// ── Off-day request form (F9: reason category + optional MC/proof upload) ────
+function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
+  const [date, setDate] = useState("");
+  const [reason, setReason] = useState<string>("Sick/MC");
+  const [note, setNote] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const toast = useToast();
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!date) { setFormError("Pick the day you need off."); return; }
+    setSubmitting(true);
+    try {
+      const res = await api.requestOffday(date, { reason: reason as LeaveReason, note: note || undefined });
+      if (file) await api.uploadLeaveProof(res.request.id, file);
+      toast("success", `Off-day request for ${date} submitted${file ? " with proof attached" : ""}`);
+      setDate(""); setNote(""); setFile(null);
+      await onDone();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Request failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Card title={<span className="flex items-center gap-2"><CalendarPlus size={14} /> Request an off day</span>}>
+      <form onSubmit={submit} className="space-y-2.5 text-sm">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Day off</span>
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky-500" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Reason</span>
+            <select value={reason} onChange={(e) => setReason(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500">
+              {LEAVE_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-600">Note (optional)</span>
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120}
+            placeholder="Anything the owner should know"
+            className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky-500" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-600">Attach MC / Proof (JPG, PNG, PDF · max 5 MB · optional)</span>
+          <input type="file" accept=".jpg,.jpeg,.png,.pdf,application/pdf,image/jpeg,image/png"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="w-full cursor-pointer rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs file:mr-2 file:rounded-md file:border-0 file:bg-sky-50 file:px-2.5 file:py-1 file:text-xs file:text-sky-700 hover:file:bg-sky-100" />
+          {file && (
+            <span className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
+              <Paperclip size={10} /> {file.name} ({(file.size / 1024).toFixed(0)} KB)
+              <button type="button" onClick={(e) => { e.preventDefault(); setFile(null); }} className="ml-1 text-red-500 hover:underline">
+                <X size={10} className="inline" /> remove
+              </button>
+            </span>
+          )}
+        </label>
+        {formError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{formError}</p>}
+        <Button type="submit" loading={submitting} disabled={!date || submitting}>
+          <Send size={12} /> Submit request
+        </Button>
+        <p className="text-[11px] text-slate-400">The scheduling engine allocates requests during roster generation — within your weekly limit.</p>
+      </form>
+    </Card>
   );
 }

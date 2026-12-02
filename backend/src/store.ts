@@ -5,8 +5,16 @@
 // The draft roster per business is still Yicheng's RosterState (which wraps
 // Lityang's engine), so the scheduling engine and AI chat keep operating on
 // the same shared object.
+//
+// Persistence: the whole store is mirrored to data/store.json (atomic
+// tmp-file + rename) after every mutating call, and reloaded on startup, so a
+// server restart keeps accounts, rosters, leave requests (incl. attachments),
+// audit trails and notifications. Swapping this file for Supabase later
+// replaces saveSnapshot/loadSnapshot without touching routes or the frontend.
 
 import { randomUUID, scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import type { BusinessRules, OffDayRequest, RosterEntry, Warning } from "./types";
 import type { RosterState } from "./chat/rosterStore";
 import type { AuditEntry } from "./chat/proposals";
@@ -138,6 +146,92 @@ export class InMemoryStore {
   private usersByUsername = new Map<string, User>();
   private seq = 0;
 
+  // ── JSON persistence (data/store.json, atomic write) ──
+  private persistenceFile: string | null = null;
+  private saving = false;
+  private dirty = false;
+
+  /** Enable mirroring to <dataDir>/store.json and load any previous state. */
+  enablePersistence(dataDir: string): void {
+    // Accept either a directory or a full file path ending in .json (DB_PATH).
+    const target = dataDir.endsWith(".json") ? resolve(dataDir) : resolve(dataDir, "store.json");
+    this.persistenceFile = target;
+    mkdirSync(dirname(target), { recursive: true });
+    this.loadSnapshot();
+  }
+
+  private loadSnapshot(): void {
+    if (!this.persistenceFile || !existsSync(this.persistenceFile)) return;
+    try {
+      const snap = JSON.parse(readFileSync(this.persistenceFile, "utf8")) as {
+        businesses: BusinessData[]; users: User[]; sessions: Session[]; seq: number;
+      };
+      for (const u of snap.users ?? []) {
+        this.users.set(u.id, u);
+        this.usersByEmail.set(u.email.toLowerCase(), u);
+        if (u.username) this.usersByUsername.set(`${u.businessId}:${u.username.toLowerCase()}`, u);
+      }
+      for (const b of snap.businesses ?? []) this.businesses.set(b.id, b);
+      for (const s of snap.sessions ?? []) this.sessions.set(s.token, s);
+      this.seq = snap.seq ?? 0;
+      console.log(`[store] restored ${snap.businesses?.length ?? 0} business(es), ${snap.users?.length ?? 0} user(s) from store.json`);
+    } catch (err) {
+      console.error("[store] failed to load store.json — starting fresh:", err instanceof Error ? err.message : err);
+    }
+  }
+
+  /** Serialize the whole store (skip password hashes is NOT possible — login needs them). */
+  private snapshot(): string {
+    return JSON.stringify({
+      savedAt: new Date().toISOString(),
+      seq: this.seq,
+      businesses: [...this.businesses.values()],
+      users: [...this.users.values()],
+      // Sessions persist too so a backend restart does not log everyone out.
+      sessions: [...this.sessions.values()].filter((s) => s.expiresAt > new Date().toISOString()),
+    });
+  }
+
+  /**
+   * Atomic write: serialize → tmp file → rename. Serialized via a microtask
+   * flag so bursty mutations in one tick produce a single flush.
+   */
+  save(): void {
+    if (!this.persistenceFile || this.saving) {
+      this.dirty = true;
+      return;
+    }
+    this.saving = true;
+    queueMicrotask(() => {
+      const file = this.persistenceFile!;
+      try {
+        const tmp = `${file}.tmp`;
+        writeFileSync(tmp, this.snapshot());
+        renameSync(tmp, file); // atomic on same filesystem
+        this.dirty = false;
+      } catch (err) {
+        console.error("[store] failed to save store.json:", err instanceof Error ? err.message : err);
+      } finally {
+        this.saving = false;
+        if (this.dirty) this.save(); // mutations during the write → flush again
+      }
+    });
+  }
+
+  /** Used by tests: synchronous flush of the current state. */
+  flushSync(): void {
+    if (!this.persistenceFile) return;
+    const tmp = `${this.persistenceFile}.tmp`;
+    writeFileSync(tmp, this.snapshot());
+    renameSync(tmp, this.persistenceFile);
+    this.dirty = false;
+  }
+
+  /** Drop the on-disk state (used by tests). */
+  clearPersistence(): void {
+    if (this.persistenceFile && existsSync(this.persistenceFile)) rmSync(this.persistenceFile);
+  }
+
   newId(prefix: string): string {
     return `${prefix}-${Date.now().toString(36)}-${++this.seq}${randomUUID().slice(0, 8)}`;
   }
@@ -163,6 +257,7 @@ export class InMemoryStore {
     this.users.set(user.id, user);
     this.usersByEmail.set(user.email.toLowerCase(), user);
     if (user.username) this.usersByUsername.set(`${user.businessId}:${user.username.toLowerCase()}`, user);
+    this.save();
     return user;
   }
 
@@ -170,6 +265,7 @@ export class InMemoryStore {
   updateUserPassword(user: User, newPassword: string, opts: { keepMustChange?: boolean } = {}): void {
     user.passwordHash = hashPassword(newPassword);
     if (!opts.keepMustChange) user.mustChangePassword = false;
+    this.save();
   }
 
   createSession(user: User): Session {
@@ -181,6 +277,7 @@ export class InMemoryStore {
       expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
     };
     this.sessions.set(session.token, session);
+    this.save();
     return session;
   }
 
@@ -189,6 +286,7 @@ export class InMemoryStore {
     if (!s) return undefined;
     if (s.expiresAt < new Date().toISOString()) {
       this.sessions.delete(token);
+      this.save();
       return undefined;
     }
     return s;
@@ -209,6 +307,7 @@ export class InMemoryStore {
       audit: [],
     };
     this.businesses.set(business.id, business);
+    this.save();
     return business;
   }
 
@@ -225,8 +324,9 @@ export class InMemoryStore {
       at: new Date().toISOString(),
       read: false,
     };
-    b.notifications.push(notification);
-    return notification;
+      b.notifications.push(notification);
+      this.save();
+      return notification;
   }
 }
 
