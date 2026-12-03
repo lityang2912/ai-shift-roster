@@ -47,12 +47,19 @@ describe("generateRoster with sample data", () => {
     }
   });
 
-  it("never assigns more than one shift per staff per day", () => {
-    const seen = new Set<string>();
+  it("never assigns more than one REGULAR shift per staff per day (OT evening may follow)", () => {
+    // Day shift + Shop C evening OT on the same date is the allowed combo.
+    const perDay = new Map<string, { regular: number; ot: number }>();
     for (const e of result.entries) {
+      const kind = e.shopId === "shop-c" ? "ot" : "regular";
       const key = `${e.staffId}|${e.date}`;
-      expect(seen.has(key), `${key} duplicated`).toBe(false);
-      seen.add(key);
+      const rec = perDay.get(key) ?? { regular: 0, ot: 0 };
+      rec[kind]++;
+      perDay.set(key, rec);
+    }
+    for (const [key, rec] of perDay) {
+      expect(rec.regular, `${key} regular shifts`).toBeLessThanOrEqual(1);
+      expect(rec.ot, `${key} OT shifts`).toBeLessThanOrEqual(1);
     }
   });
 

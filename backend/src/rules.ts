@@ -142,11 +142,17 @@ export function checkAssignment(
     .reduce((sum, e) => sum + (e.end - e.start), 0) + (candidateIsOt ? 0 : shift.end - shift.start);
   if (hoursBetween(0, dailyMinutes) > ctx.business.maxHoursPerDay) violations.push("HOURS_OVER_DAILY");
 
-  // Rule 4: spread-over — span from earliest start to latest end including this shift.
-  const allStarts = sameDay.map((e) => e.start).concat(shift.start);
-  const allEnds = sameDay.map((e) => e.end).concat(shift.end);
-  const spread = Math.max(...allEnds) - Math.min(...allStarts);
-  if (hoursBetween(0, spread) > ctx.business.maxSpreadOverHours) violations.push("SPREAD_OVER_LIMIT");
+  // Rule 4: spread-over — span from earliest start to latest end across NON-OT
+  // shifts only (OT evenings are uncapped by policy; their later hours shouldn't
+  // make the day shift itself illegal).
+  const nonOtSameDay = sameDay.filter((e) => !isOtEntry(ctx, e));
+  if (!candidateIsOt || nonOtSameDay.length > 0) {
+    const starts = nonOtSameDay.map((e) => e.start);
+    const ends = nonOtSameDay.map((e) => e.end);
+    if (!candidateIsOt) { starts.push(shift.start); ends.push(shift.end); }
+    const spread = Math.max(...ends) - Math.min(...starts);
+    if (hoursBetween(0, spread) > ctx.business.maxSpreadOverHours) violations.push("SPREAD_OVER_LIMIT");
+  }
 
   // Rule 5: weekly hours across all shops (personal override wins).
   const weekStart = mondayOf(date);
@@ -250,19 +256,27 @@ export function checkFullRoster(
     const staff = ctx.staffById.get(staffId);
     if (!staff) continue;
 
-    // Rule 1: duplicates.
-    const seen = new Set<string>();
+    // Rule 1: duplicates — but an OT shift + a regular shift on the same day is
+    // the allowed day+evening-OT combo. Only flag same-kind duplicates.
+    const perDayKind = new Map<string, { regular: number; ot: number }>();
     for (const e of list) {
+      const kind = isOtEntry(ctx, e) ? "ot" : "regular";
       const key = `${e.staffId}|${e.date}`;
-      if (seen.has(key)) {
+      const rec = perDayKind.get(key) ?? { regular: 0, ot: 0 };
+      rec[kind === "ot" ? "ot" : "regular"]++;
+      perDayKind.set(key, rec);
+    }
+    for (const e of list) {
+      const rec = perDayKind.get(`${e.staffId}|${e.date}`)!;
+      const kind = isOtEntry(ctx, e) ? "ot" : "regular";
+      if (rec[kind] > 1) {
         warnings.push({
           code: "DOUBLE_BOOKED",
-          message: `${staff.name} has more than one shift on ${e.date}.`,
+          message: `${staff.name} has more than one ${kind === "ot" ? "OT" : "regular"} shift on ${e.date}.`,
           staffId,
           date: e.date,
         });
       }
-      seen.add(key);
     }
 
     // Rule 5: weekly hours.
