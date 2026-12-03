@@ -26,8 +26,10 @@ function baseInput(): GenerateInput {
 
 /** 8 h/day × two shifts means each staff works at most one shift per day. */
 function hoursOf(entries: ReturnType<typeof generateRoster>["entries"], staffId: string) {
+  // Non-OT hours only — Shop C is OT and excluded from the caps (team decision).
+  const OT_SHOP = "shop-c";
   return entries
-    .filter((e) => e.staffId === staffId)
+    .filter((e) => e.staffId === staffId && e.shopId !== OT_SHOP)
     .reduce((s, e) => s + (e.end - e.start), 0) / 60;
 }
 

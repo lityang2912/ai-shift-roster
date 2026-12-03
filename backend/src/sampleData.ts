@@ -29,7 +29,7 @@ export const sampleShops: Shop[] = [
       0: { ...openingAB }, 1: { ...openingAB }, 2: { ...openingAB }, 3: { ...openingAB },
       4: { ...openingAB }, 5: { ...openingAB }, 6: { ...openingAB },
     },
-    minPeopleInShop: 1,
+    minPeopleInShop: 3,
   },
   {
     id: "shop-b",
@@ -39,7 +39,7 @@ export const sampleShops: Shop[] = [
       0: { ...openingAB }, 1: { ...openingAB }, 2: { ...openingAB }, 3: { ...openingAB },
       4: { ...openingAB }, 5: { ...openingAB }, 6: { ...openingAB },
     },
-    minPeopleInShop: 1,
+    minPeopleInShop: 2,
   },
   {
     id: "shop-c",
@@ -54,9 +54,9 @@ export const sampleShops: Shop[] = [
   },
 ];
 
-// One shift per shop per day, one person only:
-//   Shop A & B: 10:00–19:00 (9 h shift, meal break window 13:00–15:00)
-//   Shop C:     19:00–23:00 (4 h, no break needed — under the 5 h break threshold)
+// One shift per shop per day:
+//   Shop A: 10:00–19:00, 3 people · Shop B: 10:00–19:00, 2 people
+//   Shop C: 19:00–23:00, 1 person (OT — hours excluded from caps)
 const makeTemplate = (shopId: string, prefix: string): ShiftTemplate => ({
   id: `${prefix}-full`,
   shopId,
@@ -66,7 +66,14 @@ const makeTemplate = (shopId: string, prefix: string): ShiftTemplate => ({
   breakName: "Meal",
   breakWindowStart: shopId === "shop-c" ? 1140 : 780, // A/B: 13:00–16:00 window; C needs no break
   breakWindowEnd: shopId === "shop-c" ? 1200 : 960,
-  staffNeeded: { 0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1 },
+  // Staffing: Shop A = 3, Shop B = 2, Shop C = 1 (OT evening)
+  staffNeeded: { 0: shopId === "shop-a" ? 3 : shopId === "shop-b" ? 2 : 1,
+                 1: shopId === "shop-a" ? 3 : shopId === "shop-b" ? 2 : 1,
+                 2: shopId === "shop-a" ? 3 : shopId === "shop-b" ? 2 : 1,
+                 3: shopId === "shop-a" ? 3 : shopId === "shop-b" ? 2 : 1,
+                 4: shopId === "shop-a" ? 3 : shopId === "shop-b" ? 2 : 1,
+                 5: shopId === "shop-a" ? 3 : shopId === "shop-b" ? 2 : 1,
+                 6: shopId === "shop-a" ? 3 : shopId === "shop-b" ? 2 : 1 },
 });
 
 export const sampleShiftTemplates: ShiftTemplate[] = [
