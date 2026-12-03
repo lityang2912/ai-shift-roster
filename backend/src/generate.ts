@@ -78,9 +78,15 @@ export function generateRoster(input: GenerateInput): GenerateResult {
     // fewest total shifts this week so nobody loses their rest day to OT stacking.
     const isOtSlot = input.shops.find((x) => x.id === shopId)?.ot === true;
     if (isOtSlot) {
+      // Rule 1b pairing: an OT shift requires a same-day regular (A/B) shift for
+      // that staff — so only staff ALREADY working a non-OT shift today qualify.
+      const sameDayAb = new Set(
+        entries.filter((e) => e.date === date && input.shops.find((x) => x.id === e.shopId)?.ot !== true).map((e) => e.staffId),
+      );
       const shiftCounts = new Map<string, number>();
       for (const e of entries) shiftCounts.set(e.staffId, (shiftCounts.get(e.staffId) ?? 0) + 1);
       return candidates
+        .filter((s) => sameDayAb.has(s.id))
         .map((s) => ({
           staff: s,
           score: (shiftCounts.get(s.id) ?? 0) + rng() * 0.001,
@@ -122,7 +128,11 @@ export function generateRoster(input: GenerateInput): GenerateResult {
     return eligible.reduce((sum, s) => sum + (s.maxHoursPerWeek ?? input.business.maxHoursPerWeek), 0) / Math.max(eligible.length, 1);
   };
   const orderedShops = [...input.shops].filter((x) => !x.removedAt).sort(
-    (a, b) => shopConstraint(a.id) - shopConstraint(b.id),
+    (a, b) =>
+      // OT shops last: OT slots pair with a same-day regular shift, so regular
+      // shifts must be filled before OT slots pick their workers.
+      Number(a.ot === true) - Number(b.ot === true) ||
+      shopConstraint(a.id) - shopConstraint(b.id),
   );
 
   for (const date of orderedDates) {
@@ -210,7 +220,7 @@ export function generateRoster(input: GenerateInput): GenerateResult {
         if (assigned.length < open) {
           warnings.push({
             code: "SHORT_STAFFED",
-            message: `${shop.name} ${date} ${template.name}: short by ${open - assigned.length}.`,
+            message: `${shop.name} ${date} ${template.name}: short by ${open - assigned.length} — staff rest is protected; owner to cover.`,
             shopId: shop.id,
             date,
           });
