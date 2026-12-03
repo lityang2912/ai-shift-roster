@@ -97,7 +97,7 @@ export function AiAssistantPage() {
   if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
 
   return (
-    <div className="flex h-[calc(100vh-2rem)] min-h-0 flex-col gap-3 overflow-hidden lg:h-[calc(100vh-5rem)] lg:flex-row">
+    <div className="flex h-[calc(100vh-5.5rem)] min-h-0 flex-col gap-3 overflow-hidden lg:h-[calc(100vh-5rem)] lg:flex-row">
       {/* Chat column */}
       <Card className="min-h-0 w-full flex-1 lg:max-w-[75%]" bodyClassName="flex min-h-0 flex-1 flex-col !p-0" title={<span className="flex items-center gap-2"><Sparkles size={14} className="text-navy-500" /> AI Assistant</span>}
         actions={chatHealth && <Badge tone={chatHealth.ilmu.configured ? "green" : "amber"}>{chatHealth.ilmu.configured ? `ILMU: ${chatHealth.ilmu.model}` : "ILMU key not set"}</Badge>}>
@@ -149,18 +149,9 @@ export function AiAssistantPage() {
           </form>
       </Card>
 
-      {/* Side rail (slim, collapsible — chat is the core workspace) */}
+      {/* Side rail (slim — chat is the core workspace; the "How it works"
+          walkthrough lives in the chat empty state) */}
       <div className="w-full space-y-3 lg:w-60 xl:w-64">
-        <details className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
-          <summary className="cursor-pointer text-xs font-semibold text-slate-500">ℹ️ How it works</summary>
-          <ol className="mt-2 space-y-1">
-            {["Instruction (EN / BM / 中文) → AI proposes → hard rules validated → you Apply"].map((t) => <li key={t}>{t}</li>)}
-          </ol>
-          <ul className="mt-2 space-y-1">
-            <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Nothing applies without your confirmation</li>
-            <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Blocked proposals cannot be applied</li>
-          </ul>
-        </details>
         <Button variant="secondary" className="w-full" onClick={() => void undo()}>
           <RotateCcw size={12} /> Undo last AI change
         </Button>
