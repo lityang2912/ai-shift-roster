@@ -461,9 +461,9 @@ describe("AI chat on shared state (owner-only)", () => {
     ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
   });
 
-  it("chat requires owner role and shared state is intact", async () => {
-    // Without an ILMU key the chat returns 503; the key IS configured in tests
-    // only if backend/.env exists — accept both outcomes.
+  it("chat requires owner role and shared state is intact", { timeout: 30000 }, async () => {
+    // With backend/.env present the chat calls the real ILMU LLM (slow, seconds);
+    // without it, the chat returns 503. Accept both outcomes.
     const chat = await api("POST", "/api/chat", { token: ownerToken, body: { message: "Remove Ali's Monday shift" } });
     expect([200, 503]).toContain(chat.status);
     const health = await api("GET", "/api/chat/health", { token: ownerToken });

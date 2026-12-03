@@ -13,7 +13,7 @@ import { generateRoster } from "./index";
 import { rankReplacements } from "./chat/proposals";
 import { buildContext, checkAssignment } from "./rules";
 import { whatsappRoster } from "./chat/whatsapp";
-import { datesOfWeek, minutesToHHMM, mondayOf, weekdayOf } from "./time";
+import { addDays, datesOfWeek, minutesToHHMM, mondayOf, weekdayOf } from "./time";
 import type { OffDayRequest, Shop, ShiftTemplate, Staff } from "./types";
 import { LEAVE_REASONS, type LeaveReason } from "./types";
 import fs from "node:fs";
@@ -687,6 +687,29 @@ export const routes: RouteDef[] = [
       const weekStart = mondayOf(date);
       const dates = datesOfWeek(weekStart);
       if (!dates.includes(date)) throw new ApiError(422, "date must fall in weekStart's week");
+      // F3: staff request off days for NEXT week (or the current week while it
+      // is still being planned). Requests for next week close at the configured
+      // deadline (e.g. Thursday 23:59 the week before) — after that, 422.
+      const nextWeekStart = mondayOf(b.roster.weekStart) === b.roster.weekStart
+        ? datesOfWeek(b.roster.weekStart)[0]! : b.roster.weekStart;
+      void nextWeekStart;
+      const currentWeekStart = b.roster.weekStart;
+      const isNextWeek = weekStart !== currentWeekStart && weekStart === addDays(currentWeekStart, 7);
+      const isCurrentWeek = weekStart === currentWeekStart;
+      if (!isCurrentWeek && !isNextWeek) {
+        throw new ApiError(422, `Off days can only be requested for the current roster week (${currentWeekStart}) or next week (${addDays(currentWeekStart, 7)})`);
+      }
+      if (isNextWeek) {
+        const deadline = b.settings.offdayDeadline; // { weekday, time }
+        const now = new Date();
+        // Deadline instant: the deadline WEEKDAY of THIS week at the deadline time.
+        const nowWeekStart = mondayOf(now.toISOString().slice(0, 10));
+        const deadlineDate = datesOfWeek(nowWeekStart)[deadline.weekday]!;
+        const deadlineAt = new Date(`${deadlineDate}T${String(Math.floor(deadline.time / 60)).padStart(2, "0")}:${String(deadline.time % 60).padStart(2, "0")}:00`);
+        if (now > deadlineAt) {
+          throw new ApiError(422, `Next week's off-day requests closed at ${deadlineDate} ${String(Math.floor(deadline.time / 60)).padStart(2, "0")}:${String(deadline.time % 60).padStart(2, "0")} — ask your manager`);
+        }
+      }
       // Only live requests consume the weekly allowance; refused/cancelled do not.
       const mineThisWeek = b.roster.offDayRequests.filter(
         (r) => r.staffId === staffId && dates.includes(r.date) && (r.status === "requested" || r.status === "given"),
