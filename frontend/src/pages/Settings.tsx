@@ -4,19 +4,26 @@
 import { useCallback, useState } from "react";
 import { Save } from "lucide-react";
 import { api, type BusinessSettings } from "../api";
+import { Copy } from "lucide-react";
 import { Badge, Button, Card, ErrorState, Field, Input, Loading, Select, useAction, useEffectOnce } from "../ui";
 
 const DEADLINE_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export function SettingsPage() {
   const [s, setS] = useState<BusinessSettings | null>(null);
+  const [biz, setBiz] = useState<{ id: string; name: string } | null>(null);
+  const [bizCopied, setBizCopied] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const run = useAction();
 
   const load = useCallback(async () => {
     setError("");
-    try { setS((await api.settings()).settings); } catch (e) { setError(e instanceof Error ? e.message : "Failed to load settings"); }
+    try {
+      const r = await api.settings();
+      setS(r.settings);
+      setBiz(r.business);
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load settings"); }
   }, []);
   useEffectOnce(() => { void load(); });
 
@@ -47,6 +54,24 @@ export function SettingsPage() {
         </div>
         <Button onClick={submit} loading={busy}><Save size={14} /> Save settings</Button>
       </div>
+
+      {biz && (
+        <Card title="Business information">
+          <button
+            className="flex items-center gap-2 text-sm text-navy-700 hover:text-navy-900"
+            onClick={async () => {
+              await navigator.clipboard.writeText(biz.id).catch(() => {});
+              setBizCopied(true);
+              setTimeout(() => setBizCopied(false), 1500);
+            }}
+            title="Click to copy — staff only need this if their username exists in multiple businesses">
+            <span className="font-medium">{biz.name}</span>
+            <span className="text-xs text-slate-500">Business ID: <code className="rounded bg-slate-100 px-1.5 py-0.5">{biz.id}</code></span>
+            {bizCopied ? <span className="text-xs text-emerald-600">copied ✓</span> : <Copy size={13} />}
+          </button>
+          <p className="mt-1.5 text-[11px] text-slate-400">Staff log in at /staff-login with just their username and password — this ID is only required in the rare case a username exists in more than one business.</p>
+        </Card>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Working-hour limits">

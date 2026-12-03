@@ -17,6 +17,9 @@ export interface Staff {
   active: boolean;
   removedAt?: string | null;
 }
+export interface PortalAccount { username: string; email: string }
+export interface StaffListResponse { staff: (Staff & { portalAccount?: PortalAccount | null })[]; businessId: string; businessName: string }
+
 
 export interface Branch {
   id: string;
@@ -275,12 +278,12 @@ const DEL = <T,>(p: string) => request<T>("DELETE", p);
 export const api = {
   // auth
   loginOwner: (email: string, password: string) => POST<AuthResponse>("/api/auth/login", { email, password }),
-  loginStaff: (businessId: string, username: string, password: string) => POST<AuthResponse>("/api/auth/login", { businessId, username, password }),
+  loginStaff: (username: string, password: string, businessId?: string) => POST<AuthResponse>("/api/auth/login", { username, password, ...(businessId ? { businessId } : {}) }),
   me: () => GET<{ user: UserInfo; business: { id: string; name: string; weekStart: string } }>("/api/auth/me"),
   changePassword: (currentPassword: string, newPassword: string) => POST<{ ok: boolean }>("/api/auth/change-password", { currentPassword, newPassword }),
 
   // staff
-  staff: () => GET<{ staff: Staff[] }>("/api/staff"),
+  staff: () => GET<StaffListResponse>("/api/staff"),
   createStaff: (b: Record<string, unknown>) => POST<{ staff: Staff; account?: { username: string; tempPassword: string; email?: string } }>("/api/staff", b),
   updateStaff: (id: string, b: Record<string, unknown>) => PATCH<{ staff: Staff }>(`/api/staff/${id}`, b),
   deleteStaff: (id: string) => DEL<{ removed: string }>(`/api/staff/${id}`),
@@ -367,7 +370,7 @@ export const api = {
   // AI chat (owner) — full proposal structure for preview cards
   chat: (message: string, history: { role: "user" | "assistant"; content: string }[] = []) =>
     POST<ChatResponse>("/api/chat", { message, history }),
-  applyProposal: (proposalId: string, selectedStaffId?: string) => POST<{ reply: string; openSlots?: { entryId: string; date: string }[]; roster?: { entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/apply`, { proposalId, selectedStaffId }),
+  applyProposal: (proposalId: string, selectedStaffId?: string) => POST<{ reply: string; openSlots?: { entryId: string; date: string }[]; createdAccounts?: { name: string; username: string; email: string | null; tempPassword: string }[]; roster?: { entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/apply`, { proposalId, selectedStaffId }),
   rejectProposal: (proposalId: string) => POST<{ reply: string }>(`/api/chat/reject`, { proposalId }),
   undoLastProposal: () => POST<{ reply: string; roster?: { weekStart: string; entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/undo`, {}),
   resetRoster: () => POST<{ reply: string; roster?: { weekStart: string; entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/reset`, {}),
@@ -382,6 +385,8 @@ export const api = {
   portalReplacements: () => GET<{ requests: ReplacementRequest[] }>("/api/staff-portal/replacements"),
   respondReplacement: (id: string, action: "accept" | "decline") => PATCH<{ request: ReplacementRequest; entry?: RosterEntry }>(`/api/staff-portal/replacements/${id}`, { action }),
   portalAttendance: () => GET<{ records: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[] }>("/api/staff-portal/attendance"),
+  clockIn: () => POST<{ record: { id: string; date: string; status: string; checkIn: string }; shiftStart: string | null }>("/api/staff-portal/attendance/clock-in"),
+  clockOut: () => POST<{ record: { id: string; date: string; status: string; checkOut: string } }>("/api/staff-portal/attendance/clock-out"),
   portalOffdays: () => GET<{ requests: OffDayRequest[] }>("/api/staff-portal/offdays"),
 };
 

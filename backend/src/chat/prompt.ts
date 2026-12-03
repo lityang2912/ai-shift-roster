@@ -60,6 +60,36 @@ export function buildSystemPrompt(state: RosterState): string {
     })
     .join("\n");
 
+  // Workforce capacity vs demand (V13): lets the AI warn the owner BEFORE a
+  // generate produces a wall of red "short by N" warnings.
+  const activeStaff = state.staff.filter((s) => s.active && !s.removedAt);
+  const capacityHours = activeStaff.reduce(
+    (sum, s) => sum + (s.maxHoursPerWeek ?? state.business.maxHoursPerWeek), 0);
+  // Demand = sum over templates of shift length × weekly occurrences.
+  const demandPerShop = state.shops.filter((x) => !x.removedAt).map((shop) => {
+    const demand = state.shiftTemplates
+      .filter((t) => t.shopId === shop.id)
+      .reduce((sum, t) => {
+        const weeklyOcc = Object.values(t.staffNeeded).reduce((a, b) => a + (b as number), 0);
+        return sum + (t.end - t.start) / 60 * weeklyOcc;
+      }, 0);
+    const eligible = activeStaff.filter((s) => s.allowedShopIds.includes(shop.id));
+    return { name: shop.name, demand, eligible: eligible.length,
+      eligibleHours: eligible.reduce((a, s) => a + (s.maxHoursPerWeek ?? state.business.maxHoursPerWeek), 0) };
+  });
+  const totalDemand = demandPerShop.reduce((a, d) => a + d.demand, 0);
+  const minStaff = Math.ceil(totalDemand / state.business.maxHoursPerWeek);
+  const shortfallHours = Math.max(0, totalDemand - capacityHours);
+  const shortfallStaff = Math.max(0, minStaff - activeStaff.length);
+  const capacityLines = [
+    "WORKFORCE CAPACITY CHECK (computed, authoritative — quote these numbers):",
+    "- Total weekly demand across all branches: " + totalDemand + "h",
+    ...demandPerShop.map((d) => "  · " + d.name + ": " + d.demand + "h/week · " + d.eligible + " eligible staff (" + d.eligibleHours + "h capacity)"),
+    "- Current active staff: " + activeStaff.length + " · total weekly capacity: " + capacityHours + "h",
+    "- Minimum full-time staff needed: " + minStaff + " (demand ÷ " + state.business.maxHoursPerWeek + "h) · recommended with ~15% buffer: " + Math.ceil(minStaff * 1.15),
+    "- Shortfall: " + (shortfallHours > 0 ? shortfallHours + "h/week under-supplied" : "capacity sufficient") + (shortfallStaff > 0 ? " · at least " + shortfallStaff + " more full-time staff recommended" : ""),
+  ].join("\n");
+
   return `You are ShiftCover's AI assistant for a sports shop owner who manages weekly staff rosters across shops. The owner may write in English, Bahasa Malaysia, Chinese, or a mix — you must understand all of them.
 
 LANGUAGE RULE (strict): mirror the owner's language EXACTLY.
@@ -83,6 +113,7 @@ Existing warnings:
 ${warningLines || "(none)"}
 Weekly hours per staff (worked / cap / remaining):
 ${hoursLines}
+${capacityLines}
 
 YOUR JOB: turn the owner's request into structured intents. Reply with ONE JSON object, nothing else:
 {
@@ -129,5 +160,6 @@ RULES YOU MUST FOLLOW:
 - The app validates every intent against hard employment rules and shows the owner a preview to Apply. You propose, the app validates, the owner confirms. Never claim a change is already done — say it is a proposal waiting for Apply.
 - If the request is a QUESTION about data (hours worked, who works the most, remaining hours to the weekly cap, weekend coverage, who is on leave), compute the answer from the roster entries above and answer in "reply" with NO intents. Weekly hours per staff = sum of (end-start)/60 over entries of that week. The weekly cap is ${state.business.maxHoursPerWeek} h (personal overrides shown in the staff list).
 - When the owner asks for a WhatsApp export ("生成发WhatsApp的排班表"), reply in "reply" telling them the export is ready and set "whatsapp_export": true.
+- CAPACITY WARNING RULE (mandatory): whenever the owner does add_branch, add_staff, generate_roster, or asks to schedule — if the Shortfall line above shows under-supply (capacity < demand), or any single branch's eligible capacity is below its own demand, you MUST proactively warn in "reply" with the exact numbers (demand vs capacity, staff recommended) IN THE OWNER'S LANGUAGE and offer to add staff via add_staff. Never let the owner walk into a generate that will produce "short by N" warnings without this heads-up. Conversely, if capacity is sufficient, do not nag.
 - Dates are within the roster week ${state.weekStart} (Monday) to ${state.weekStart.slice(0, 8)}13 (Sunday). "this Friday" = ${state.weekStart.slice(0, 8)}11, "Saturday" = ${state.weekStart.slice(0, 8)}12, "Sunday" = ${state.weekStart.slice(0, 8)}13.`;
 }

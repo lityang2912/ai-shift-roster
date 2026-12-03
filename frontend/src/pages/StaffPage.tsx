@@ -12,7 +12,7 @@ import {
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function StaffPage() {
-  const [staff, setStaff] = useState<Staff[]>([]);
+  const [staff, setStaff] = useState<(Staff & { portalAccount?: { username: string; email: string } | null })[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -23,6 +23,7 @@ export function StaffPage() {
   const [confirmRemove, setConfirmRemove] = useState<Staff | null>(null);
   const [busy, setBusy] = useState(false);
   const [credentials, setCredentials] = useState<{ username: string; tempPassword: string } | null>(null);
+
   const run = useAction();
 
   const load = useCallback(async () => {
@@ -91,6 +92,16 @@ export function StaffPage() {
                   <div>
                     <p className="font-semibold text-navy-800">{s.name}</p>
                     <p className="text-xs text-slate-500">{s.phone || "no phone"}</p>
+                    {s.portalAccount ? (
+                      <button
+                        className="mt-1 flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
+                        onClick={async () => { await navigator.clipboard.writeText(s.portalAccount!.username).catch(() => {}); }}
+                        title="Click to copy the portal username">
+                        <KeyRound size={11} /> Portal: <code className="rounded bg-slate-100 px-1">{s.portalAccount.username}</code>
+                      </button>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-slate-400">no portal account — create one when adding staff via AI or Edit</p>
+                    )}
                   </div>
                   <div className="flex flex-col items-end gap-1">
                     <Badge tone={s.type === "full_time" ? "navy" : "grey"}>{s.type.replace("_", "-")}</Badge>
