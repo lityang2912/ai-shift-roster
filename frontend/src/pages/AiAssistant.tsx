@@ -5,10 +5,11 @@
 
 import { useRef, useState } from "react";
 import {
-  Check, RotateCcw, Send, Sparkles, X,
+  CalendarDays, Check, RotateCcw, Send, Sparkles, X,
 } from "lucide-react";
 import { api, type ChatAction, type ChatProposal } from "../api";
 import { useAuth } from "../auth";
+import { useNavigate } from "react-router-dom";
 import {
   Badge, Button, dayName, ErrorState, hhmm,
   useAction, useEffectOnce, Input,
@@ -33,6 +34,7 @@ const EXAMPLES = [
 
 export function AiAssistantPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -122,6 +124,12 @@ export function AiAssistantPage() {
             disabled={sending}
             className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40">
             <RotateCcw size={12} /> Undo
+          </button>
+          <button
+            onClick={() => navigate("/roster")}
+            title="Switch to manual roster editing"
+            className="flex items-center gap-1.5 rounded-lg bg-navy-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-navy-600">
+            <CalendarDays size={13} /> Switch to Manual
           </button>
         </div>
       </div>

@@ -4,8 +4,9 @@
 // this page confirms before republishing).
 
 import { useCallback, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  AlertTriangle, ChevronLeft, ChevronRight, Clock, List, Pin,
+  AlertTriangle, Bot, ChevronLeft, ChevronRight, Clock, List, Pin,
   Plus, RefreshCw, Send, Shuffle, Users,
 } from "lucide-react";
 import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
@@ -28,6 +29,7 @@ function shiftGroupName(t: ShiftTemplate): "Morning" | "Evening" | "Other" {
 }
 
 export function RosterPage() {
+  const navigate = useNavigate();
   const [data, setData] = useState<DraftRoster | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -138,6 +140,9 @@ export function RosterPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={doGenerate} loading={busy}><RefreshCw size={14} /> {entries.length ? "Regenerate" : "Generate"}</Button>
           <Button variant="success" onClick={() => setPublishOpen(true)}><Send size={14} /> Publish</Button>
+          <Button variant="secondary" onClick={() => navigate("/ai")} title="Switch to the AI Assistant">
+            <Bot size={14} /> Switch to AI
+          </Button>
         </div>
       </div>
 
