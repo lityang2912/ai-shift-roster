@@ -95,12 +95,22 @@ export default function OwnerLayout() {
       {mobileOpen && <div className="fixed inset-0 z-30 bg-navy-900/50 lg:hidden" onClick={() => setMobileOpen(false)} />}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5 lg:hidden">
-          <button onClick={() => setMobileOpen(true)} className="rounded p-1.5 hover:bg-slate-100"><Menu size={18} /></button>
+          <button onClick={() => setMobileOpen(true)} aria-label="Open navigation menu" className="rounded p-1.5 hover:bg-slate-100"><Menu size={18} /></button>
           <span className="text-sm font-bold text-navy-800">{business?.name ?? "ShiftCover"}</span>
         </header>
-        <main className="min-w-0 flex-1 overflow-hidden p-4 lg:p-6">
+        <main className="min-w-0 flex-1 overflow-y-auto p-4 pb-20 lg:p-6">
           <Outlet />
         </main>
+        {/* Mobile bottom nav: the highest-frequency pages always one tap away */}
+        <nav aria-label="Quick navigation" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white lg:hidden">
+          {[NAV.find(n => n.to === "/roster")!, NAV.find(n => n.to === "/ai")!, NAV.find(n => n.to === "/leave")!, NAV.find(n => n.to === "/dashboard")!].map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} aria-label={label}
+              className={({ isActive }) => `flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] ${isActive ? "font-semibold text-navy-700" : "text-slate-500"}`}>
+              <Icon size={18} />
+              <span>{label.split(" ")[0]}</span>
+            </NavLink>
+          ))}
+        </nav>
       </div>
       <button
         onClick={() => setOpen(!open)}

@@ -128,12 +128,14 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
   const [dayOverrides, setDayOverrides] = useState<Record<number, { open: string; close: string }>>({});
   const [minPeople, setMinPeople] = useState("1");
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const toast = useToast();
 
   const [lastKey, setLastKey] = useState("");
   const key = `${open}-${branch?.id ?? "new"}`;
   if (key !== lastKey) {
     setLastKey(key);
+    setErrors({});
     if (branch) {
       setName(branch.name); setColour(branch.colour);
       setOpenTime(MIN_TO_HM(branch.openingHours[1]?.open ?? 540));
@@ -152,6 +154,14 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
   }
 
   const submit = async () => {
+    const errs: Record<string, string> = {};
+    if (!name.trim()) errs.name = "Branch name is required.";
+    if (HM_TO_MIN(closeTime) <= HM_TO_MIN(openTime)) errs.closeTime = "Closing time must be after opening time.";
+    for (const [d, ov] of Object.entries(dayOverrides)) {
+      if (HM_TO_MIN(ov.close) <= HM_TO_MIN(ov.open)) errs[`day${d}`] = "Override closing must be after opening.";
+    }
+    setErrors(errs);
+    if (Object.keys(errs).length > 0) return;
     setBusy(true);
     try {
       const openingHours: Record<string, { open: number; close: number }> = {};
@@ -171,13 +181,13 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
   return (
     <Modal open={open} title={isEdit ? `Edit ${branch!.name}` : "Add branch"} onClose={onClose}>
       <div className="space-y-3">
-        <Field label="Branch name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Shop A" /></Field>
+        <Field label="Branch name" error={errors.name}><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Shop A" /></Field>
         <Field label="Colour" hint="Used to colour-code the roster">
           <input type="color" value={colour} onChange={(e) => setColour(e.target.value)} className="h-9 w-20 cursor-pointer rounded border border-slate-300" />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Opening time (default)"><Input type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} /></Field>
-          <Field label="Closing time (default)"><Input type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} /></Field>
+          <Field label="Closing time (default)" error={errors.closeTime}><Input type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} /></Field>
         </div>
         {/* Per-day overrides: any weekday set here ignores the default hours */}
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -196,6 +206,7 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
                       <span className="text-slate-400">to</span>
                       <Input type="time" value={ov.close}
                         onChange={(e) => setDayOverrides({ ...dayOverrides, [d]: { ...ov, close: e.target.value } })} className="w-24" />
+                      {errors[`day${d}`] && <span className="text-[11px] font-medium text-red-600">{errors[`day${d}`]}</span>}
                       <Button variant="ghost" onClick={() => setDayOverrides({ ...dayOverrides, [d]: undefined as never })}>✕</Button>
                     </>
                   ) : (
@@ -294,3 +305,4 @@ function TemplateFormModal({ open, template, shopId, branches, onClose, reload }
     </Modal>
   );
 }
+

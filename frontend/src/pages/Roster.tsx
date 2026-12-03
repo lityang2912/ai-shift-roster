@@ -82,10 +82,18 @@ export function RosterPage() {
     await load();
   }, entry.pinned ? "Unpinned — may move on regeneration" : "Pinned — will be kept on regeneration");
 
-  const removeEntry = (entry: RosterEntry) => run(async () => {
-    await api.removeEntry(entry.id);
-    await load();
-  }, "Shift removed");
+  const [removeTarget, setRemoveTarget] = useState<RosterEntry | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const confirmRemove = async () => {
+    if (!removeTarget) return;
+    setRemoving(true);
+    const ok = await run(async () => {
+      await api.removeEntry(removeTarget.id);
+      await load();
+    }, "Shift removed");
+    setRemoving(false);
+    if (ok) setRemoveTarget(null);
+  };
 
   const doExport = () => run(async () => {
     const r = await api.whatsappDraft();
@@ -120,39 +128,48 @@ export function RosterPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
+      {/* Header — primary actions visible on mobile, tools grouped below */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-navy-800">Shift Roster</h1>
           <p className="text-xs text-slate-500">Week {data.weekStart} (Mon–Sun) · <Badge tone="amber">draft</Badge></p>
         </div>
+        {/* Primary actions: always visible */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-slate-300 p-0.5">
-            <button onClick={() => setView("week")} className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${view === "week" ? "bg-navy-600 text-white" : "text-navy-600"}`}><List size={13} /> Week</button>
-            <button onClick={() => setView("timeline")} className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${view === "timeline" ? "bg-navy-600 text-white" : "text-navy-600"}`}><Clock size={13} /> Timeline</button>
-          </div>
-          <Select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="w-36">
-            <option value="all">All branches</option>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </Select>
-          <Button onClick={() => setAddOpen(true)} variant="secondary"><Plus size={14} /> Add shift</Button>
-          <Button onClick={() => setSwapOpen(true)} variant="secondary"><Shuffle size={14} /> Swap</Button>
-          {/* Seed control (Lityang's bench): same seed = same roster */}
-          <Input
-            type="number"
-            value={seed ?? ""}
-            onChange={(e) => setSeed(e.target.value === "" ? null : Number(e.target.value))}
-            placeholder="Seed"
-            title="Same seed reproduces the same roster; change it for an alternative plan"
-            className="w-20"
-          />
           <Button onClick={doGenerate} loading={busy}><RefreshCw size={14} /> {entries.length ? "Regenerate" : "Generate"}</Button>
-          <Button variant="ghost" onClick={() => setShowHours(!showHours)} title="Staff weekly hours monitor">
-            <Clock size={13} /> Hours
-          </Button>
-          <Button variant="secondary" onClick={doExport}>WhatsApp export</Button>
           <Button variant="success" onClick={() => setPublishOpen(true)}><Send size={14} /> Publish</Button>
         </div>
+      </div>
+
+      {/* Tools: view toggle + filters, wrap cleanly on mobile */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex rounded-lg border border-slate-300 p-0.5">
+          <button onClick={() => setView("week")} className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${view === "week" ? "bg-navy-600 text-white" : "text-navy-600"}`}><List size={13} /> Week</button>
+          <button onClick={() => setView("timeline")} className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${view === "timeline" ? "bg-navy-600 text-white" : "text-navy-600"}`}><Clock size={13} /> Timeline</button>
+        </div>
+        <Select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="w-36">
+          <option value="all">All branches</option>
+          {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </Select>
+        {/* Seed control (Lityang's bench): same seed = same roster */}
+        <Input
+          type="number"
+          value={seed ?? ""}
+          onChange={(e) => setSeed(e.target.value === "" ? null : Number(e.target.value))}
+          placeholder="Seed"
+          title="Same seed reproduces the same roster; change it for an alternative plan"
+          className="w-20"
+        />
+        <Button variant="ghost" onClick={() => setShowHours(!showHours)} title="Staff weekly hours monitor">
+          <Clock size={13} /> Hours
+        </Button>
+      </div>
+
+      {/* Edit actions: secondary row */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button onClick={() => setAddOpen(true)} variant="secondary"><Plus size={14} /> Add shift</Button>
+        <Button onClick={() => setSwapOpen(true)} variant="secondary"><Shuffle size={14} /> Swap</Button>
+        <Button variant="secondary" onClick={doExport}>WhatsApp export</Button>
       </div>
 
       {showWarnings()}
@@ -180,7 +197,7 @@ export function RosterPage() {
       ) : view === "week" ? (
         <WeekView dates={dates} entries={entries} branches={visibleBranches}
           staffName={staffName} template={template}
-          onEdit={setEditEntry} onPin={togglePin} onRemove={removeEntry} onAdd={() => setAddOpen(true)} />
+          onEdit={setEditEntry} onPin={togglePin} onRemove={(e) => setRemoveTarget(e)} onAdd={() => setAddOpen(true)} />
       ) : (
         <TimelineView dates={dates} day={day} setDay={setDay} entries={entries} branches={visibleBranches}
           staffName={staffName} templates={templates} />
@@ -198,6 +215,19 @@ export function RosterPage() {
           </div>
         ) : "Staff will immediately see their shifts for this week. The draft becomes the published version; history is kept."}
         onConfirm={doPublish} onCancel={() => setPublishOpen(false)} />
+
+      {/* Remove confirm — dangerous op, never silent */}
+      <ConfirmDialog
+        open={removeTarget !== null} busy={removing}
+        title="Remove this shift?"
+        tone="danger" confirmLabel="Remove shift"
+        message={removeTarget ? (
+          <div className="space-y-1">
+            <p><strong>{staffName(removeTarget.staffId)}</strong> — {dayName(removeTarget.date)} {removeTarget.date}, {hhmm(removeTarget.start)}–{hhmm(removeTarget.end)}</p>
+            <p className="text-xs">The shift is removed from the draft immediately. If it was part of the published roster, that version is unchanged (history is kept). You can re-add the shift or regenerate.</p>
+          </div>
+        ) : ""}
+        onConfirm={confirmRemove} onCancel={() => setRemoveTarget(null)} />
 
       <EditEntryModal entry={editEntry} onClose={() => setEditEntry(null)} reload={load}
         staff={staff} templates={templates} dates={dates} />
@@ -264,11 +294,19 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                                 {e.changeNote && !open && <span className="truncate text-[10px] italic text-slate-400" title={e.changeNote}>{e.changeNote}</span>}
                               </div>
                               {t && <div className="text-[10px] text-slate-400">{t.name}</div>}
-                              <div className="mt-0.5 flex justify-end gap-1 border-t border-slate-100 pt-0.5">
-                                <span role="button" tabIndex={0} onClick={(ev) => { ev.stopPropagation(); onPin(e); }} className="text-[10px] font-medium text-navy-500 hover:underline" title={e.pinned ? "Unpin" : "Pin"}>
-                                  {e.pinned ? "unpin" : "pin"}
-                                </span>
-                                <span role="button" tabIndex={0} onClick={(ev) => { ev.stopPropagation(); onRemove(e); }} className="text-[10px] font-medium text-red-400 hover:underline" title="Remove shift">remove</span>
+                              <div className="mt-1 flex justify-end gap-1.5 border-t border-slate-100 pt-1">
+                                <button
+                                  onClick={(ev) => { ev.stopPropagation(); onPin(e); }}
+                                  className="min-h-[44px] min-w-[44px] rounded border border-slate-200 bg-white px-2 text-[11px] font-medium text-navy-600 hover:bg-navy-50 active:bg-navy-100"
+                                  title={e.pinned ? "Unpin" : "Pin"}>
+                                  {e.pinned ? "Unpin" : "Pin"}
+                                </button>
+                                <button
+                                  onClick={(ev) => { ev.stopPropagation(); onRemove(e); }}
+                                  className="min-h-[44px] min-w-[44px] rounded border border-red-200 bg-white px-2 text-[11px] font-medium text-red-600 hover:bg-red-50 active:bg-red-100"
+                                  title="Remove shift">
+                                  Remove
+                                </button>
                               </div>
                             </button>
                           );
@@ -340,6 +378,9 @@ function TimelineView({ dates, day, setDay, entries, branches, staffName, templa
                 {branch.name}
                 <Badge tone="navy">required ≥ {required}</Badge>
               </div>
+              <p className="mb-1 flex items-center gap-1 text-[11px] text-slate-400 sm:hidden">
+                ← Swipe left / right to see the full 30-minute timeline →
+              </p>
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-[11px]">
                   <thead>
@@ -655,4 +696,5 @@ function SwapModal({ open, onClose, reload, entries, staff }: {
     </Modal>
   );
 }
+
 

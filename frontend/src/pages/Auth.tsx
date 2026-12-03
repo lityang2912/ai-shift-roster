@@ -10,8 +10,8 @@ import { Button, Field, Input, useAction, useToast } from "../ui";
 
 function AuthShell({ title, subtitle, children, footer }: { title: string; subtitle: string; children: React.ReactNode; footer: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
-      <div className="w-full max-w-sm rounded-xl2 border border-slate-200 bg-white p-6 shadow-sm">
+    <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 sm:p-6">
+      <div className="w-full max-w-sm rounded-xl2 border border-slate-200 bg-white p-6 shadow-sm sm:my-auto">
         <div className="mb-5 flex items-center gap-2">
           <CalendarDays size={22} className="text-navy-600" />
           <div>
@@ -21,7 +21,7 @@ function AuthShell({ title, subtitle, children, footer }: { title: string; subti
         </div>
         <h2 className="mb-4 text-sm font-semibold text-navy-700">{title}</h2>
         {children}
-        <div className="mt-4 border-t border-slate-100 pt-3 text-center text-xs text-slate-500">{footer}</div>
+        {footer && <div className="mt-4 border-t border-slate-100 pt-3 text-center text-xs text-slate-500">{footer}</div>}
       </div>
     </div>
   );
