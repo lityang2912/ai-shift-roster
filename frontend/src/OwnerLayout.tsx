@@ -15,7 +15,6 @@ const NAV: { to: string; label: string; icon: typeof LayoutDashboard; ready: boo
   { to: "/staff", label: "Staff Management", icon: Users, ready: true },
   { to: "/branches", label: "Branch Management", icon: Building2, ready: true },
   { to: "/leave", label: "Leave & Replacement", icon: ClipboardList, ready: true },
-  { to: "/history", label: "Schedule History", icon: ClipboardList, ready: true },
   { to: "/settings", label: "Settings", icon: Settings, ready: true },
 ];
 

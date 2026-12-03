@@ -3,12 +3,13 @@
 // never silently overwrites an existing published week (backend keeps history;
 // this page confirms before republishing).
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ChevronLeft, ChevronRight, Clock, List, Pin,
+  AlertTriangle, ChevronLeft, ChevronRight, Clock, ImageIcon, List, Pin,
   Plus, RefreshCw, Send, Shuffle, Users,
 } from "lucide-react";
 import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
+import { exportNodeToPng } from "../export";
 import {
   addDaysIso, Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field,
   hhmm, Input, Loading, Modal, Select, useAction, useEffectOnce, useToast,
@@ -40,6 +41,23 @@ export function RosterPage() {
   const [editEntry, setEditEntry] = useState<RosterEntry | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [whatsapp, setWhatsapp] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportTableRef = useRef<HTMLDivElement>(null);
+
+  // Render the roster as a clean TABLE image (for the WhatsApp group): one
+  // column per day, staff + times per cell, hidden until requested.
+  const doExportImage = async () => {
+    if (!exportTableRef.current || !data) return;
+    setExportBusy(true);
+    try {
+      await exportNodeToPng(exportTableRef.current, `shiftcover-roster-${data.weekStart}.png`);
+      toast("success", "Schedule image downloaded — ready to share");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : "Export failed");
+    } finally {
+      setExportBusy(false);
+    }
+  };
   const [swapOpen, setSwapOpen] = useState(false);
 
   const toast = useToast();
@@ -170,6 +188,9 @@ export function RosterPage() {
         <Button onClick={() => setAddOpen(true)} variant="secondary"><Plus size={14} /> Add shift</Button>
         <Button onClick={() => setSwapOpen(true)} variant="secondary"><Shuffle size={14} /> Swap</Button>
         <Button variant="secondary" onClick={doExport}>WhatsApp export</Button>
+        <Button variant="secondary" onClick={doExportImage} loading={exportBusy} title="Download the roster as a table image (PNG)">
+          <ImageIcon size={14} /> Export image
+        </Button>
       </div>
 
       {showWarnings()}
@@ -200,7 +221,7 @@ export function RosterPage() {
           onEdit={setEditEntry} onPin={togglePin} onRemove={(e) => setRemoveTarget(e)} onAdd={() => setAddOpen(true)} />
       ) : (
         <TimelineView dates={dates} day={day} setDay={setDay} entries={entries} branches={visibleBranches}
-          staffName={staffName} templates={templates} />
+          staffName={staffName} />
       )}
 
       {/* Publish confirm — shows warnings first (never silent) */}
@@ -234,6 +255,47 @@ export function RosterPage() {
       <AddEntryModal open={addOpen} onClose={() => setAddOpen(false)} reload={load}
         staff={staff} templates={templates} dates={dates} defaultDate={dates[0]!} />
       <SwapModal open={swapOpen} onClose={() => setSwapOpen(false)} reload={load} entries={entries} staff={staff} />
+
+      {/* Off-screen table rendered for PNG export (html2canvas captures it). */}
+      <div aria-hidden={true} className="fixed left-[-9999px] top-0">
+        <div ref={exportTableRef} className="bg-white p-4" style={{ width: 900 }}>
+          <p className="mb-2 text-lg font-bold text-slate-900">ShiftCover Roster — Week {data?.weekStart}</p>
+          <p className="mb-3 text-xs text-slate-500">Updated {new Date().toLocaleString()}</p>
+          {visibleBranches.map((b) => (
+            <div key={b.id} className="mb-4">
+              <p className="mb-1 text-sm font-bold" style={{ color: b.colour }}>{b.name}</p>
+              <table className="w-full border-collapse text-[11px]">
+                <thead>
+                  <tr>
+                    {dates.map((d) => <th key={d} className="border border-slate-300 bg-slate-100 px-1 py-1 font-semibold">{dayName(d)}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {templates.filter((t) => t.shopId === b.id).map((t) => (
+                    <tr key={t.id}>
+                      {dates.map((d) => {
+                        const dayEntries = entries.filter((e) => e.date === d && e.shopId === b.id && e.shiftTemplateId === t.id);
+                        return (
+                          <td key={d} className="border border-slate-300 px-1 py-1 align-top" style={{ minWidth: 100 }}>
+                            <div className="font-semibold text-slate-600">{t.name} {hhmm(t.start)}–{hhmm(t.end)}</div>
+                            {dayEntries.map((e) => (
+                              <div key={e.id} className="text-slate-900">
+                                {staffName(e.staffId)}
+                                {e.breakStart !== undefined ? <span className="text-slate-500"> (break {hhmm(e.breakStart)})</span> : null}
+                              </div>
+                            ))}
+                            {dayEntries.length === 0 && <div className="text-slate-300">—</div>}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </div>
+      </div>
 
       <Modal open={whatsapp !== null} title="WhatsApp roster (draft)" onClose={() => setWhatsapp(null)}>
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs">{whatsapp}</pre>
@@ -327,9 +389,9 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
 }
 
 // ── 30-minute timeline ───────────────────────────────────────────────────────
-function TimelineView({ dates, day, setDay, entries, branches, staffName, templates }: {
+function TimelineView({ dates, day, setDay, entries, branches, staffName }: {
   dates: string[]; day: number; setDay: (d: number) => void; entries: RosterEntry[];
-  branches: Branch[]; staffName: (id: string) => string; templates: ShiftTemplate[];
+  branches: Branch[]; staffName: (id: string) => string;
 }) {
   const date = dates[day]!;
   const SLOT = 30;
@@ -366,19 +428,11 @@ function TimelineView({ dates, day, setDay, entries, branches, staffName, templa
       {branches.length === 0 && <EmptyState title="No branches" />}
       <div className="space-y-5">
         {branches.map((branch) => {
-          // Highest weekday requirement across this branch's templates, floored
-          // by the branch's minimum-people rule.
-          const branchTemplates = templates.filter((t) => t.shopId === branch.id);
-          let required = branch.minPeopleInShop;
-          for (const t of branchTemplates) {
-            for (const v of Object.values(t.staffNeeded)) required = Math.max(required, v as number);
-          }
           return (
             <div key={branch.id}>
               <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-navy-700">
                 <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: branch.colour }} />
                 {branch.name}
-                <Badge tone="navy">required ≥ {required}</Badge>
               </div>
               <p className="mb-1 flex items-center gap-1 text-[11px] text-slate-400 sm:hidden">
                 ← Swipe left / right to see the full 30-minute timeline →
@@ -412,16 +466,15 @@ function TimelineView({ dates, day, setDay, entries, branches, staffName, templa
                         })}
                       </tr>
                     ))}
-                    {/* Coverage row — highlights shortage intervals in red */}
+                    {/* Coverage row — any staff present = covered (green) */}
                     <tr className="border-t-2 border-slate-200">
                       <td className="sticky left-0 bg-white px-1 py-1 font-semibold text-navy-700 whitespace-nowrap">Coverage</td>
                       {slots.map((s) => {
                         const { count, who } = coverage(branch.id, s);
-                        const shortage = count < branch.minPeopleInShop;
                         return (
                           <td key={s} className="p-0">
-                            <div className={`h-4 w-full ${shortage ? "bg-red-500 animate-pulse" : count > 0 ? "bg-emerald-500" : "bg-transparent"}`}
-                              title={`${count} on duty (min ${branch.minPeopleInShop})${who.length ? `: ${who.join(", ")}` : ""}${shortage ? " — SHORTAGE" : ""}`} />
+                            <div className={`h-4 w-full ${count > 0 ? "bg-emerald-500" : "bg-transparent"}`}
+                              title={`${count} on duty${who.length ? `: ${who.join(", ")}` : ""}`} />
                           </td>
                         );
                       })}
@@ -433,7 +486,6 @@ function TimelineView({ dates, day, setDay, entries, branches, staffName, templa
                 <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-navy-500" /> working</span>
                 <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-200" /> break</span>
                 <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500" /> covered</span>
-                <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-red-500" /> below minimum</span>
               </div>
             </div>
           );
