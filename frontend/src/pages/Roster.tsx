@@ -140,9 +140,6 @@ export function RosterPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={doGenerate} loading={busy}><RefreshCw size={14} /> {entries.length ? "Regenerate" : "Generate"}</Button>
           <Button variant="success" onClick={() => setPublishOpen(true)}><Send size={14} /> Publish</Button>
-          <Button variant="secondary" onClick={() => navigate("/ai")} title="Switch to the AI Assistant">
-            <Bot size={14} /> Switch to AI
-          </Button>
         </div>
       </div>
 
@@ -243,6 +240,16 @@ export function RosterPage() {
       <Modal open={whatsapp !== null} title="WhatsApp roster (draft)" onClose={() => setWhatsapp(null)}>
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs">{whatsapp}</pre>
       </Modal>
+{/* ── Floating mode switch: Manual → AI ── */}
+      <button
+        onClick={() => navigate("/ai")}
+        title="Switch to the AI Assistant"
+        aria-label="Switch to the AI Assistant"
+        className="fixed bottom-6 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-sky-600 text-white shadow-lg transition-all hover:scale-105 hover:bg-sky-500 lg:bottom-8 lg:right-8">
+        <Bot size={22} />
+        <span className="text-[9px] font-semibold leading-none">AI</span>
+      </button>
+
     </div>
   );
 }
@@ -325,6 +332,7 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
           </div>
         </Card>
       ))}
+
     </div>
   );
 }
