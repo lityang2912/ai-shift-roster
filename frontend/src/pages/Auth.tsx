@@ -6,7 +6,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { CalendarDays } from "lucide-react";
 import { useAuth } from "../auth";
 import { api } from "../api";
-import { Button, EmptyState, Field, Input, useAction, useToast } from "../ui";
+import { Button, Field, Input, useAction, useToast } from "../ui";
 
 function AuthShell({ title, subtitle, children, footer }: { title: string; subtitle: string; children: React.ReactNode; footer: React.ReactNode }) {
   return (
@@ -58,20 +58,6 @@ export function OwnerLoginPage() {
         <Button type="submit" loading={busy}>Log in</Button>
         <Link to="/staff-login" className="text-center text-xs text-navy-500 hover:underline">I'm a staff member →</Link>
       </form>
-    </AuthShell>
-  );
-}
-
-export function OwnerRegisterPage() {
-  // Registration is disabled: owner accounts are provisioned by an
-  // administrator, not self-service (registration removal decision).
-  return (
-    <AuthShell title="Create your business" subtitle="Owner account registration" footer={<span>Already registered? <Link className="font-medium text-navy-600 hover:underline" to="/login">Log in</Link></span>}>
-      <EmptyState
-        title="Registration is currently disabled"
-        hint="Owner accounts are created by the system administrator. Please log in with the credentials provided to you."
-        action={<Link to="/login"><Button>Back to login</Button></Link>}
-      />
     </AuthShell>
   );
 }

@@ -12,7 +12,6 @@ interface AuthState {
   loading: boolean;
   loginOwner: (email: string, password: string) => Promise<void>;
   loginStaff: (businessId: string, username: string, password: string) => Promise<void>;
-  registerOwner: (b: { name: string; email: string; password: string; businessName: string; demo?: boolean }) => Promise<void>;
   logout: () => void;
   refresh: () => Promise<void>;
 }
@@ -59,11 +58,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [applyAuth, refresh]);
 
-  const registerOwner = useCallback(async (b: { name: string; email: string; password: string; businessName: string; demo?: boolean }) => {
-    applyAuth(await api.register(b));
-    await refresh();
-  }, [applyAuth, refresh]);
-
   const logout = useCallback(() => {
     setToken(null);
     setUser(null);
@@ -71,7 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, business, loading, loginOwner, loginStaff, registerOwner, logout, refresh }}>
+    <AuthContext.Provider value={{ user, business, loading, loginOwner, loginStaff, logout, refresh }}>
       {children}
     </AuthContext.Provider>
   );
