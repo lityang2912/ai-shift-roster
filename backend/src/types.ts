@@ -132,6 +132,8 @@ export interface RosterEntry {
   ruleWarning: boolean;
   /** How this entry came to differ from the generated roster (AI/manual edits). */
   changeNote?: string;
+  /** Set when this slot is open because THIS staff's leave was approved (owner-facing traceability). */
+  leaveByStaffId?: StaffId | null;
 }
 
 export interface Warning {

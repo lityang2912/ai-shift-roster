@@ -55,7 +55,7 @@ export interface PublishedRoster {
   publishedBy: string;
 }
 
-export type ReplacementStatus = "pending" | "accepted" | "declined" | "cancelled";
+export type ReplacementStatus = "pending" | "accepted" | "declined" | "cancelled" | "undone";
 
 export interface ReplacementRequest {
   id: string;

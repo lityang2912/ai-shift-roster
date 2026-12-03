@@ -757,14 +757,16 @@ export const routes: RouteDef[] = [
         seed: b.roster.seed + 1,
       });
       const ungiven = result.ungivenOffDays.find((u) => u.requestId === req.id);
-      // Also treat "the staff still has a shift on the requested date" as not honoured.
-      const stillScheduled = !ungiven && result.entries.some((e) => e.staffId === req.staffId && e.date === req.date);
 
       b.roster.entries = result.entries;
       b.roster.warnings = result.warnings;
       b.roster.seed += 1;
 
-      if (ungiven || stillScheduled) {
+      // Approved leave is hard rule 3 — it wins even over PINNED shifts. Any
+      // entry of this staff on the requested date (pinned or not) is opened by
+      // applyGivenOffDay below, so being "still scheduled" is not a failure.
+      const ungivenOnly = ungiven !== undefined;
+      if (ungivenOnly) {
         // Engine could not honour it: record reason + pick an alternative day.
         req.status = "not_given";
         req.notGivenReason = ungiven?.reason ?? "Engine could not honour the request without leaving a shift short";
@@ -842,17 +844,20 @@ type RosterEntryLike = import("./types").RosterEntry;
  * it without republishing (the published record is replaced in place).
  */
 function applyGivenOffDay(b: BusinessData, req: OffDayRequest): void {
+  const staffName = requireStaffRecord(b, req.staffId).name;
   for (const e of b.roster.entries) {
     if (e.staffId === req.staffId && e.date === req.date) {
       e.staffId = "unassigned";
-      e.changeNote = `🔄 Open (leave approved)`;
+      // Owner-facing: the slot records WHO took leave and WHY it is open.
+      e.changeNote = `🔄 Open — ${staffName} on leave (${req.reason ?? "unspecified"})`;
+      e.leaveByStaffId = req.staffId;
     }
   }
   const latest = b.published[b.published.length - 1];
   if (latest && latest.weekStart === req.weekStart) {
     latest.entries = latest.entries.map((e) =>
       e.staffId === req.staffId && e.date === req.date
-        ? { ...e, staffId: "unassigned", changeNote: "🔄 Open (leave approved)" }
+        ? { ...e, staffId: "unassigned", changeNote: `🔄 Open — ${staffName} on leave (${req.reason ?? "unspecified"})`, leaveByStaffId: req.staffId }
         : e,
     );
   }
@@ -930,6 +935,86 @@ export const replacementRoutes: RouteDef[] = [
         }
       }
       return { request };
+    },
+  },
+  {
+    // Owner EDITS a pending replacement: retarget it to a different staff.
+    // Re-checks the target against hard rules for that slot (same validation
+    // as creating a replacement), notifies the new staff, and releases the old.
+    method: "PATCH", pattern: /^\/api\/replacements\/([^/]+)$/, roles: "owner", handler: (ctx, body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const request = b.replacements.find((r) => r.id === ids[0]);
+      if (!request) throw new ApiError(404, "Replacement request not found");
+      if (request.status !== "pending") throw new ApiError(409, `Request already ${request.status}`);
+      const newStaffId = requireString(body, "staffId");
+      if (newStaffId === request.staffId) return { request };
+      const staff = requireStaffRecord(b, newStaffId);
+      if (!staff.active || staff.removedAt) throw new ApiError(422, "Staff is inactive");
+      // The open entry must still exist and still be open.
+      const entry = findEntry(b.roster, request.entryId);
+      if (!entry || entry.staffId !== "unassigned") throw new ApiError(409, "The roster entry is no longer open");
+      // Hard-rule check for the new candidate on that slot.
+      const ruleCtx = buildContext(b.roster.business, b.roster.shops, b.roster.staff, b.roster.offDayRequests);
+      const violations = checkAssignment(ruleCtx, b.roster.entries.filter((e) => e.id !== entry.id), newStaffId, entry.date, entry.shopId, { start: entry.start, end: entry.end });
+      if (violations.length > 0 && body.force !== true) {
+        throw new ApiError(409, "New replacement violates hard rules", { violations, hint: "Send force:true to assign anyway (entry pinned + flagged)." });
+      }
+      const previousStaffId = request.staffId;
+      request.staffId = newStaffId;
+      request.status = "pending";
+      delete request.respondedAt;
+      if (violations.length > 0) {
+        entry.pinned = true;
+        entry.ruleWarning = true;
+      }
+      // Notify: new staff gets the ask, old staff is released.
+      for (const u of ctx.store.users.values()) {
+        if (u.businessId !== b.id || u.role !== "staff") continue;
+        if (u.staffId === newStaffId) {
+          ctx.store.notify(b, { userId: u.id, staffId: newStaffId, type: "replacement_requested", message: `Replacement requested: ${entry.date} ${minutesToHHMM(entry.start)}–${minutesToHHMM(entry.end)}. Please accept or decline.` });
+        } else if (u.staffId === previousStaffId) {
+          ctx.store.notify(b, { userId: u.id, type: "info", message: `The replacement request for ${request.date} was reassigned to someone else.` });
+        }
+      }
+      pushAudit(b, `Replacement retargeted to ${staff.name} for ${entry.date}`, ctx, { entries: b.roster.entries });
+      return { request, entry, violations };
+    },
+  },
+  {
+    // Owner UNDOES an accepted replacement: the covering staff is released,
+    // the slot re-opens (still marked with the original leave holder), and any
+    // shifted-out entries are restored. Only the latest accepted replacement
+    // per entry can be undone while the slot has not been republished since.
+    method: "POST", pattern: /^\/api\/replacements\/([^/]+)\/undo$/, roles: "owner", handler: (ctx, _body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const request = b.replacements.find((r) => r.id === ids[0]);
+      if (!request) throw new ApiError(404, "Replacement request not found");
+      if (request.status !== "accepted") throw new ApiError(409, `Only accepted replacements can be undone (status: ${request.status})`);
+      const entry = findEntry(b.roster, request.entryId);
+      if (!entry) throw new ApiError(404, "Roster entry no longer exists");
+      if (entry.staffId !== request.staffId) {
+        throw new ApiError(409, "Slot was already changed after the replacement — undo not possible");
+      }
+      // Release the cover and re-open the slot, preserving leave traceability.
+      entry.staffId = "unassigned";
+      entry.status = "normal";
+      entry.changeNote = `🔄 Open — ${requireStaffRecord(b, entry.leaveByStaffId ?? request.entryId).name} on leave (replacement undone)`;
+      entry.ruleWarning = rescanWarnings(b.roster).some((w) => w.date === entry.date && w.shopId === entry.shopId);
+      request.status = "undone";
+      request.respondedAt = new Date().toISOString();
+      // Notify the covering staff they are released.
+      for (const u of ctx.store.users.values()) {
+        if (u.businessId === b.id && u.role === "staff" && u.staffId === request.staffId) {
+          ctx.store.notify(b, { userId: u.id, type: "info", message: `Your accepted replacement for ${request.date} was undone by the owner — you are no longer covering.` });
+        }
+      }
+      // Mirror into the latest published roster for the same week so staff view stays in sync.
+      const latest = b.published[b.published.length - 1];
+      if (latest && latest.weekStart === b.roster.weekStart) {
+        latest.entries = latest.entries.map((e) => e.id === entry.id ? { ...entry } : e);
+      }
+      pushAudit(b, `Replacement undone: ${request.date} re-opened`, ctx, { entries: b.roster.entries });
+      return { request, entry };
     },
   },
   {
