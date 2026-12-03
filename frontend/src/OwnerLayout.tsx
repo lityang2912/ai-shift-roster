@@ -4,7 +4,7 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import {
-  BarChart3, Building2, CalendarDays, ClipboardList, LayoutDashboard, LogOut,
+  Building2, CalendarDays, ClipboardList, LayoutDashboard, LogOut,
   Menu, PanelLeftClose, PanelLeftOpen, Settings, Sparkles, Users, X,
 } from "lucide-react";
 import { useAuth } from "./auth";
@@ -16,7 +16,6 @@ const NAV: { to: string; label: string; icon: typeof LayoutDashboard; ready: boo
   { to: "/staff", label: "Staff Management", icon: Users, ready: true },
   { to: "/branches", label: "Branch Management", icon: Building2, ready: true },
   { to: "/leave", label: "Leave & Replacement", icon: ClipboardList, ready: true },
-  { to: "/attendance", label: "Attendance", icon: BarChart3, ready: true },
   { to: "/history", label: "Schedule History", icon: ClipboardList, ready: true },
   { to: "/settings", label: "Settings", icon: Settings, ready: true },
 ];

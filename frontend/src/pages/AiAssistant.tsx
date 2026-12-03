@@ -5,12 +5,12 @@
 
 import { useRef, useState } from "react";
 import {
-  Check, CircleHelp, RotateCcw, Send, Sparkles, X,
+  Check, RotateCcw, Send, Sparkles, X,
 } from "lucide-react";
 import { api, type ChatAction, type ChatProposal } from "../api";
 import { useAuth } from "../auth";
 import {
-  Badge, Button, Card, dayName, EmptyState, ErrorState, hhmm,
+  Badge, Button, dayName, ErrorState, hhmm,
   useAction, useEffectOnce, Input,
 } from "../ui";
 
@@ -106,68 +106,95 @@ export function AiAssistantPage() {
   if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
 
   return (
-    <div className="flex h-[calc(100vh-5.5rem)] min-h-0 flex-col gap-3 overflow-hidden lg:h-[calc(100vh-5rem)] lg:flex-row">
-      {/* Chat column */}
-      <Card className="min-h-0 w-full flex-1 lg:max-w-[75%]" bodyClassName="flex min-h-0 flex-1 flex-col !p-0" title={<span className="flex items-center gap-2"><Sparkles size={14} className="text-navy-500" /> AI Assistant</span>}
-        actions={chatHealth && <Badge tone={chatHealth.ilmu.configured ? "green" : "amber"}>{chatHealth.ilmu.configured ? `ILMU: ${chatHealth.ilmu.model}` : "ILMU key not set"}</Badge>}>
-          <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-            {turns.length === 0 && (
-              <div className="space-y-3">
-                <EmptyState title="Ask your scheduling assistant" hint="It proposes changes; you review and apply them. Nothing changes without your confirmation." />
-                {/* How it works — inline with the empty state so new users see the flow before chatting */}
-                <details className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
-                  <summary className="cursor-pointer text-xs font-semibold text-slate-500">ℹ️ How it works</summary>
-                  <ol className="mt-2 space-y-1">
-                    {["Instruction (EN / BM / 中文) → AI proposes → hard rules validated → you Apply"].map((t) => <li key={t}>{t}</li>)}
-                  </ol>
-                  <ul className="mt-2 space-y-1">
-                    <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Nothing applies without your confirmation</li>
-                    <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Blocked proposals cannot be applied</li>
-                    <li className="flex gap-1.5"><RotateCcw size={12} className="mt-0.5 text-navy-500" /> Applied by mistake? Use "Undo last AI change" in the side panel</li>
-                  </ul>
-                </details>
-                <div className="space-y-1.5">
-                  <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500"><CircleHelp size={12} /> Try an example</p>
-                  {EXAMPLES.map((ex) => (
-                    <button key={ex} onClick={() => send(ex)} className="block w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs text-navy-700 hover:border-navy-300">
-                      {ex}
-                    </button>
-                  ))}
-                </div>
+    <div className="mx-auto flex h-[calc(100vh-3rem)] w-full max-w-4xl min-h-0 flex-col overflow-hidden px-4 sm:px-6">
+      {/* ── Minimal header ── */}
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-100 py-3">
+        <h1 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+          <Sparkles size={15} className="text-sky-500" /> AI Assistant
+        </h1>
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-1.5 text-[11px] text-slate-400" title={chatHealth?.ilmu.configured ? `Model: ${chatHealth.ilmu.model}` : "ILMU key not set"}>
+            <span className={`h-1.5 w-1.5 rounded-full ${chatHealth?.ilmu.configured ? "bg-emerald-500" : "bg-amber-400"}`} />
+            {chatHealth?.ilmu.configured ? chatHealth.ilmu.model : "no model"}
+          </span>
+          <button
+            onClick={() => void undo()}
+            disabled={sending}
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40">
+            <RotateCcw size={12} /> Undo
+          </button>
+        </div>
+      </div>
+
+      {/* ── Messages (independent scroll) ── */}
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-1 py-5">
+        {turns.length === 0 && (
+          <div className="flex h-full flex-col items-center justify-center px-4 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-500">
+              <Sparkles size={20} />
+            </div>
+            <h2 className="mt-4 text-lg font-semibold text-slate-800">How can I help with your schedule?</h2>
+            <p className="mt-1 text-sm text-slate-400">Review and apply every proposal before anything changes.</p>
+            <div className="mt-6 grid w-full max-w-lg grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {EXAMPLES.map((ex) => (
+                <button key={ex}
+                  onClick={() => send(ex)}
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left text-[13px] text-slate-600 shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-200 hover:text-navy-700 hover:shadow">
+                  {ex}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {turns.map((t, i) => (
+          <div key={i} className={`flex ${t.role === "user" ? "justify-end" : "justify-start"}`}>
+            {t.role === "user" ? (
+              <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-slate-800 px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-sm">
+                {t.content}
               </div>
-            )}
-            {turns.map((t, i) => (
-              <div key={i} className={t.role === "user" ? "flex justify-end" : "flex justify-start"}>
-                <div className={`max-w-[85%] rounded-xl2 px-3 py-2 text-sm whitespace-pre-wrap ${t.role === "user" ? "bg-navy-600 text-white" : "border border-slate-200 bg-white text-navy-800"}`}>
-                  {t.content}
-                  {t.proposal && <ProposalCard proposal={t.proposal} suggestions={t.suggestions} onApply={apply} onReject={reject} applying={applyingId === t.proposal.id} />}
-                  {t.whatsappText && (
-                    <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-2 text-xs">{t.whatsappText}</pre>
-                  )}
-                </div>
+            ) : (
+              <div className="max-w-[92%] whitespace-pre-wrap text-[14px] leading-relaxed text-slate-700">
+                {t.content}
+                {t.proposal && <ProposalCard proposal={t.proposal} suggestions={t.suggestions} onApply={apply} onReject={reject} applying={applyingId === t.proposal.id} />}
+                {t.whatsappText && (
+                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-2.5 text-xs text-slate-600">{t.whatsappText}</pre>
+                )}
               </div>
-            ))}
-            {sending && (
-              <div className="flex items-center gap-2 text-sm text-slate-500"><span className="h-2 w-2 animate-bounce rounded-full bg-navy-400" /><span className="h-2 w-2 animate-bounce rounded-full bg-navy-400 [animation-delay:120ms]" /><span className="h-2 w-2 animate-bounce rounded-full bg-navy-400 [animation-delay:240ms]" /> Thinking…</div>
             )}
           </div>
-          {error && <div className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>}
-          <form className="flex shrink-0 gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-            <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. Remove Ali's Monday shift / 把Ali的早班换成晚班" />
-            <Button type="submit" loading={sending} disabled={!input.trim()}><Send size={14} /> Send</Button>
-          </form>
-      </Card>
+        ))}
+        {sending && (
+          <div className="flex items-center gap-2 text-sm text-slate-400">
+            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-300" />
+            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-300 [animation-delay:120ms]" />
+            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-300 [animation-delay:240ms]" /> Thinking…
+          </div>
+        )}
+      </div>
 
-      {/* Side rail (slim — chat is the core workspace; the "How it works"
-          walkthrough lives in the chat empty state) */}
-      <div className="w-full space-y-3 lg:w-60 xl:w-64">
-        <Button variant="secondary" className="w-full" onClick={() => void undo()}>
-          <RotateCcw size={12} /> Undo last AI change
-        </Button>
+      {/* ── Floating input bar ── */}
+      <div className="shrink-0 pb-2">
+        {error && <p className="mb-2 rounded-lg bg-red-50 px-3 py-1.5 text-xs text-red-600">{error}</p>}
+        <form
+          onSubmit={(e) => { e.preventDefault(); void send(); }}
+          className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm transition-shadow focus-within:border-sky-200 focus-within:ring-2 focus-within:ring-sky-100">
+          <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask anything about your schedule…" className="border-0 focus:ring-0" />
+          <button
+            type="submit"
+            disabled={!input.trim() || sending}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-white transition-colors hover:bg-slate-700 disabled:opacity-30"
+            aria-label="Send">
+            <Send size={15} />
+          </button>
+        </form>
+        <p className="mt-1.5 text-center text-[10px] text-slate-300">
+          ShiftCover AI can make mistakes — every proposal needs your confirmation.
+        </p>
       </div>
     </div>
   );
 }
+
 
 // ── Proposal preview card ────────────────────────────────────────────────────
 function ProposalCard({ proposal, suggestions, onApply, onReject, applying }: {
