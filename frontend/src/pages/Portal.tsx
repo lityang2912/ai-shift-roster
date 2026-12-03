@@ -1,15 +1,16 @@
 // Staff portal — mobile-first. Own published shifts, today's shift, team
 // roster, off-day request history with allocation outcomes, replacement
-// requests (accept/decline), published roster.
+// requests (accept/decline), attendance, published WhatsApp export.
 // Drafts and other staff's private records are never visible (server-enforced).
 
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
+  CalendarDays, CalendarPlus, Check, ClipboardList, Download, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
 import { api, friendlyError, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
 import { useAuth } from "../auth";
+import { whatsappShareUrl } from "../export";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, hhmm, Loading,
   useAction, useEffectOnce, useToast,
@@ -18,6 +19,7 @@ import {
 interface PortalData {
   roster: { weekStart: string; publishedAt: string; entries: RosterEntry[] } | null;
   replacements: ReplacementRequest[];
+  attendance: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[];
   offdays: OffDayRequest[];
 }
 
@@ -32,16 +34,17 @@ export function PortalPage() {
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<{ request: ReplacementRequest; action: "accept" | "decline" } | null>(null);
   const [busy, setBusy] = useState(false);
-
+  const toast = useToast();
   const run = useAction();
 
   const load = useCallback(async (isRefresh = false) => {
     setError("");
     if (isRefresh) setRefreshing(true); // dim content, keep layout (no flash)
     try {
-      const [roster, replacements, offdays] = await Promise.all([
+      const [roster, replacements, attendance, offdays] = await Promise.all([
         api.portalRoster().catch(() => null),
         api.portalReplacements(),
+        api.portalAttendance().catch(() => ({ records: [] })),
         api.portalOffdays().catch(() => ({ requests: [] })),
       ]);
       setData({ roster, replacements: replacements.requests, attendance: attendance.records, offdays: offdays.requests });
@@ -59,6 +62,12 @@ export function PortalPage() {
     setBusy(false);
     if (ok) setConfirm(null);
   };
+
+  const copyRoster = () => run(async () => {
+    const r = await api.whatsappPublished();
+    await navigator.clipboard.writeText(r.text);
+    toast("info", "Published roster copied — paste into WhatsApp");
+  });
 
   if (loading) return <Loading />;
   if (error) return <div className="mx-auto max-w-2xl p-6"><ErrorState message={error} onRetry={load} /></div>;
@@ -215,7 +224,6 @@ export function PortalPage() {
 
       {/* Attendance */}
       <Card title={<span className="flex items-center gap-2"><ClipboardList size={14} /> My attendance</span>}>
-        <ClockCard todayRecords={data.attendance.filter((a) => a.date === new Date().toISOString().slice(0, 10))} onDone={load} />
         {data.attendance.length === 0 ? (
           <EmptyState title="No attendance records" />
         ) : (
@@ -235,8 +243,18 @@ export function PortalPage() {
         )}
       </Card>
 
-
-=======
+      {/* Export */}
+      <Card title="Downloads">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={copyRoster}><Download size={13} /> Copy roster (WhatsApp)</Button>
+          {data.roster && (
+            <a href={whatsappShareUrl("My ShiftCover roster")} target="_blank" rel="noreferrer">
+              <Button variant="success"><Download size={13} /> Share via WhatsApp</Button>
+            </a>
+          )}
+        </div>
+        <p className="mt-2 text-[11px] text-slate-400">Nothing is sent automatically — you choose the chat and confirm before sending.</p>
+      </Card>
 
       <ConfirmDialog
         open={confirm !== null} busy={busy}
@@ -324,4 +342,5 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
     </Card>
   );
 }
+
 
