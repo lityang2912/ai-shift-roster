@@ -850,8 +850,72 @@ export const routes: RouteDef[] = [
       // immediately to any pre-existing (pinned) shifts on that date.
       req.status = "given";
       applyGivenOffDay(b, req);
-      ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_approved", message: `Off-day ${req.date} allocated.` });
-      return { allocated: true, request: req, warnings: b.roster.warnings };
+      const request_auto_logs: { date: string; pick: string }[] = [];
+
+      // Advance-notice auto-replacement (owner workflow decision):
+      //   leave ≥3 days ahead → the engine AUTO-ASSIGNS the best-ranked
+      //   available staff to the vacated slot (both staff notified, audit
+      //   logged) — no owner action needed.
+      //   leave ≤2 days ahead → the slot opens and the OWNER picks the
+      //   replacement (existing manual flow).
+      const daysAhead = Math.round(
+        (new Date(req.date + "T12:00:00").getTime() - new Date(b.roster.weekStart + "T12:00:00").getTime()) / 86400000,
+      );
+      void daysAhead;
+      const leaveDate = new Date(req.date + "T12:00:00");
+      const today = new Date(new Date().toISOString().slice(0, 10) + "T12:00:00");
+      const daysFromToday = Math.round((leaveDate.getTime() - today.getTime()) / 86400000);
+      let autoAssigned: { staffId: string; staffName: string } | null = null;
+
+      const openSlots = b.roster.entries.filter(
+        (e) => e.staffId === "unassigned" && e.date === req.date && e.leaveByStaffId === req.staffId,
+      );
+      if (daysFromToday >= 3 && openSlots.length > 0) {
+        // Rank candidates per slot using Yicheng's fairness ranking over a
+        // simulated leave state, then auto-assign the best legal candidate.
+        const actions = openSlots.map((slot) => ({ type: "apply_leave" as const, staffId: req.staffId, date: req.date }));
+        const ranked = rankReplacements(b.roster, actions);
+        for (const slot of openSlots) {
+          const ranking = ranked.find(
+            (r) => r.shopId === slot.shopId && r.date === slot.date && r.rankedStaffIds.length > 0,
+          );
+          const pickId = ranking?.rankedStaffIds[0];
+          if (!pickId) continue;
+          const cover = requireStaffRecord(b, pickId);
+          slot.staffId = pickId;
+          slot.status = "replacement";
+          slot.changeNote = `🤖 Auto-assigned (advance leave ≥3 days): covers ${requireStaffRecord(b, req.staffId).name}`;
+          request_auto_logs.push({ date: slot.date, pick: cover.name });
+          ctx.store.notify(b, {
+            userId: null, staffId: pickId, type: "replacement_requested",
+            message: `Auto-assigned: you cover ${req.date} (${slot.shopId}) because ${requireStaffRecord(b, req.staffId).name} is on leave. Reply to the owner if you cannot make it.`,
+          });
+        }
+        if (request_auto_logs.length > 0) {
+          const coverName = request_auto_logs.map((l) => l.pick).join(", ");
+          ctx.store.notify(b, {
+            userId: null, staffId: req.staffId, type: "replacement_accepted",
+            message: `Your leave on ${req.date} is approved — ${coverName} will cover your shift automatically.`,
+          });
+          for (const u of ctx.store.users.values()) {
+            if (u.businessId === b.id && u.role === "owner") {
+              ctx.store.notify(b, { userId: u.id, type: "info", message: `Advance leave ${req.date}: auto-assigned ${coverName} as replacement (≥3 days ahead).` });
+            }
+          }
+          autoAssigned = { staffId: openSlots[0]!.staffId, staffName: request_auto_logs[0]!.pick };
+          pushAudit(b, `Advance-leave auto-replacement for ${req.date}: ${coverName}`, ctx, { entries: b.roster.entries });
+        }
+      }
+
+      // Who covers the vacated date now? (regeneration assigns someone directly)
+      const coverEntry = b.roster.entries.find((e) => e.date === req.date && e.shopId && e.staffId !== "unassigned" && e.staffId !== req.staffId);
+      const coverNote = coverEntry
+        ? ` Off-day ${req.date} allocated — ${requireStaffRecord(b, coverEntry.staffId).name} covers your shift that day.`
+        : autoAssigned
+          ? ` Off-day ${req.date} allocated — replacement arranged automatically.`
+          : ` Off-day ${req.date} allocated.`;
+      ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_approved", message: coverNote });
+      return { allocated: true, request: req, warnings: b.roster.warnings, autoAssigned };
     },
   },
   {
