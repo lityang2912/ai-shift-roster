@@ -82,10 +82,18 @@ export function RosterPage() {
     await load();
   }, entry.pinned ? "Unpinned — may move on regeneration" : "Pinned — will be kept on regeneration");
 
-  const removeEntry = (entry: RosterEntry) => run(async () => {
-    await api.removeEntry(entry.id);
-    await load();
-  }, "Shift removed");
+  const [removeTarget, setRemoveTarget] = useState<RosterEntry | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const confirmRemove = async () => {
+    if (!removeTarget) return;
+    setRemoving(true);
+    const ok = await run(async () => {
+      await api.removeEntry(removeTarget.id);
+      await load();
+    }, "Shift removed");
+    setRemoving(false);
+    if (ok) setRemoveTarget(null);
+  };
 
   const doExport = () => run(async () => {
     const r = await api.whatsappDraft();
@@ -180,7 +188,7 @@ export function RosterPage() {
       ) : view === "week" ? (
         <WeekView dates={dates} entries={entries} branches={visibleBranches}
           staffName={staffName} template={template}
-          onEdit={setEditEntry} onPin={togglePin} onRemove={removeEntry} onAdd={() => setAddOpen(true)} />
+          onEdit={setEditEntry} onPin={togglePin} onRemove={(e) => setRemoveTarget(e)} onAdd={() => setAddOpen(true)} />
       ) : (
         <TimelineView dates={dates} day={day} setDay={setDay} entries={entries} branches={visibleBranches}
           staffName={staffName} templates={templates} />
@@ -198,6 +206,19 @@ export function RosterPage() {
           </div>
         ) : "Staff will immediately see their shifts for this week. The draft becomes the published version; history is kept."}
         onConfirm={doPublish} onCancel={() => setPublishOpen(false)} />
+
+      {/* Remove confirm — dangerous op, never silent */}
+      <ConfirmDialog
+        open={removeTarget !== null} busy={removing}
+        title="Remove this shift?"
+        tone="danger" confirmLabel="Remove shift"
+        message={removeTarget ? (
+          <div className="space-y-1">
+            <p><strong>{staffName(removeTarget.staffId)}</strong> — {dayName(removeTarget.date)} {removeTarget.date}, {hhmm(removeTarget.start)}–{hhmm(removeTarget.end)}</p>
+            <p className="text-xs">The shift is removed from the draft immediately. If it was part of the published roster, that version is unchanged (history is kept). You can re-add the shift or regenerate.</p>
+          </div>
+        ) : ""}
+        onConfirm={confirmRemove} onCancel={() => setRemoveTarget(null)} />
 
       <EditEntryModal entry={editEntry} onClose={() => setEditEntry(null)} reload={load}
         staff={staff} templates={templates} dates={dates} />
@@ -264,11 +285,19 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                                 {e.changeNote && !open && <span className="truncate text-[10px] italic text-slate-400" title={e.changeNote}>{e.changeNote}</span>}
                               </div>
                               {t && <div className="text-[10px] text-slate-400">{t.name}</div>}
-                              <div className="mt-0.5 flex justify-end gap-1 border-t border-slate-100 pt-0.5">
-                                <span role="button" tabIndex={0} onClick={(ev) => { ev.stopPropagation(); onPin(e); }} className="text-[10px] font-medium text-navy-500 hover:underline" title={e.pinned ? "Unpin" : "Pin"}>
-                                  {e.pinned ? "unpin" : "pin"}
-                                </span>
-                                <span role="button" tabIndex={0} onClick={(ev) => { ev.stopPropagation(); onRemove(e); }} className="text-[10px] font-medium text-red-400 hover:underline" title="Remove shift">remove</span>
+                              <div className="mt-1 flex justify-end gap-1.5 border-t border-slate-100 pt-1">
+                                <button
+                                  onClick={(ev) => { ev.stopPropagation(); onPin(e); }}
+                                  className="min-h-[44px] min-w-[44px] rounded border border-slate-200 bg-white px-2 text-[11px] font-medium text-navy-600 hover:bg-navy-50 active:bg-navy-100"
+                                  title={e.pinned ? "Unpin" : "Pin"}>
+                                  {e.pinned ? "Unpin" : "Pin"}
+                                </button>
+                                <button
+                                  onClick={(ev) => { ev.stopPropagation(); onRemove(e); }}
+                                  className="min-h-[44px] min-w-[44px] rounded border border-red-200 bg-white px-2 text-[11px] font-medium text-red-600 hover:bg-red-50 active:bg-red-100"
+                                  title="Remove shift">
+                                  Remove
+                                </button>
                               </div>
                             </button>
                           );
@@ -655,4 +684,5 @@ function SwapModal({ open, onClose, reload, entries, staff }: {
     </Modal>
   );
 }
+
 

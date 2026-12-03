@@ -97,6 +97,8 @@ export function LeavePage() {
     if (ok) await load();
   };
 
+  const [allocAllOpen, setAllocAllOpen] = useState(false);
+
   const allocateAll = async () => {
     setBusy(true);
     const pending = offdays.filter((r) => r.status === "requested");
@@ -107,6 +109,7 @@ export function LeavePage() {
     }
     await load();
     setBusy(false);
+    setAllocAllOpen(false);
     toast("success", `Engine allocation complete: ${given} granted, ${refused} refused with alternatives`);
   };
 
@@ -135,7 +138,7 @@ export function LeavePage() {
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" onClick={() => { void load(); }}><RefreshCw size={14} /></Button>
-          <Button onClick={allocateAll} loading={busy} disabled={requested.length === 0}>
+          <Button onClick={() => setAllocAllOpen(true)} loading={busy} disabled={requested.length === 0}>
             <CalendarX2 size={14} /> Allocate all off-days (engine)
           </Button>
         </div>
@@ -238,6 +241,16 @@ export function LeavePage() {
       <ConfirmDialog open={cancelTarget !== null} busy={busy} title="Cancel replacement request?"
         message={cancelTarget ? `The request to ${staffName(cancelTarget.staffId)} for ${cancelTarget.date} will be cancelled. The slot stays open.` : ""}
         confirmLabel="Cancel request" tone="danger" onConfirm={cancel} onCancel={() => setCancelTarget(null)} />
+
+      {/* Allocate All confirm — the engine re-runs the whole week, so unlocked shifts may move */}
+      <ConfirmDialog open={allocAllOpen} busy={busy} title="Allocate all off-days?"
+        message={
+          <div className="space-y-1.5">
+            <p>The scheduling engine will re-run the whole week with <strong>{requested.length}</strong> pending off-day request(s) treated as hard rules.</p>
+            <p className="text-xs">⚠️ Unlocked (unpinned) shifts may be rearranged to satisfy the requests. Pinned shifts are kept. Shortfalls will be reported with alternative dates.</p>
+          </div>
+        }
+        confirmLabel="Allocate all" tone="danger" onConfirm={allocateAll} onCancel={() => setAllocAllOpen(false)} />
 
       {/* fd7aba7: retarget a pending replacement to a different staff member */}
       <Modal open={retargetTarget !== null} title="Retarget replacement" onClose={() => setRetargetTarget(null)}>
