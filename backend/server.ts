@@ -54,11 +54,12 @@ if (process.env.SEED_DEMO_BUSINESS === "1") {
     const demoRoster = cloneRosterState(createRosterState(42));
     const business = store.createBusiness("ShiftCover Sports", demoRoster, structuredClone(demoRoster.business));
     const owner = store.createUser({
-      businessId: business.id, role: "owner", name: "Demo Owner",
-      email: "demo@shiftcover-test.local", password: "DemoOwner123",
+      businessId: business.id, role: "owner", name: "Admin",
+      email: "demo@shiftcover-test.local", password: "admin123",
+      username: "admin",
     });
     store.createSession(owner);
-    console.log(`  seeded demo business: ${business.id} (owner: demo@shiftcover-test.local / DemoOwner123)`);
+    console.log(`  seeded demo business: ${business.id} (owner: admin / admin123)`);
   }
 }
 

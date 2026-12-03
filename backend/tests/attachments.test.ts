@@ -50,7 +50,7 @@ beforeAll(async () => {
   }
 
   const owner = await api("POST", "/api/auth/login", {
-    body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" },
+    body: { email: "demo@shiftcover-test.local", password: "admin123" },
   });
   ownerTok = owner.body.token;
   const branches = (await api("GET", "/api/branches", { token: ownerTok })).body.branches as any[];

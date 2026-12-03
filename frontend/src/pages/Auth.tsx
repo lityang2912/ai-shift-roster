@@ -42,7 +42,7 @@ export function OwnerLoginPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (!email || !password) { setError("Email and password are required."); return; }
+    if (!email || !password) { setError("Username/email and password are required."); return; }
     setBusy(true);
     const ok = await run(async () => { await loginOwner(email, password); });
     setBusy(false);
@@ -52,7 +52,7 @@ export function OwnerLoginPage() {
   return (
     <AuthShell title="Owner login" subtitle="Workforce scheduling for multi-branch retail" footer={null}>
       <form onSubmit={submit} className="flex flex-col gap-3">
-        <Field label="Email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="owner@business.com" autoComplete="email" /></Field>
+        <Field label="Email or username"><Input type="text" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="owner@business.com" autoComplete="username" /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="current-password" /></Field>
         {error && <p className="text-xs font-medium text-red-600">{error}</p>}
         <Button type="submit" loading={busy}>Log in</Button>

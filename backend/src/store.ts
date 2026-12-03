@@ -250,7 +250,10 @@ export class InMemoryStore {
   /** All staff accounts with this username across every business (V13 login). */
   findByUsernameAcrossBusinesses(username: string): User[] {
     const key = username.toLowerCase();
-    return [...this.users.values()].filter((u) => u.role === "staff" && u.username?.toLowerCase() === key);
+    // Owners may log in by username too (e.g. seeded "admin"); a username that
+    // exists as both an owner and staff is resolved as two matches → the login
+    // flow asks for the businessId, which is safe disambiguation.
+    return [...this.users.values()].filter((u) => u.username?.toLowerCase() === key);
   }
 
   createUser(input: Omit<User, "id" | "createdAt" | "passwordHash"> & { password: string }): User {

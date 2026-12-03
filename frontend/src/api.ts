@@ -277,7 +277,11 @@ const DEL = <T,>(p: string) => request<T>("DELETE", p);
 
 export const api = {
   // auth
-  loginOwner: (email: string, password: string) => POST<AuthResponse>("/api/auth/login", { email, password }),
+  loginOwner: (email: string, password: string) =>
+    // "admin" username shorthand: the seeded owner logs in with username admin/admin123.
+    email.includes("@")
+      ? POST<AuthResponse>("/api/auth/login", { email, password })
+      : POST<AuthResponse>("/api/auth/login", { username: email, password }),
   loginStaff: (username: string, password: string, businessId?: string) => POST<AuthResponse>("/api/auth/login", { username, password, ...(businessId ? { businessId } : {}) }),
   me: () => GET<{ user: UserInfo; business: { id: string; name: string; weekStart: string } }>("/api/auth/me"),
   changePassword: (currentPassword: string, newPassword: string) => POST<{ ok: boolean }>("/api/auth/change-password", { currentPassword, newPassword }),

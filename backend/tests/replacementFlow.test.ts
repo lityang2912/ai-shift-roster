@@ -44,7 +44,7 @@ beforeAll(async () => {
     try { const r = await fetch(`${BASE}/api/health`); if (r.ok) break; } catch { /* not up */ }
     await new Promise((r) => setTimeout(r, 500));
   }
-  const owner = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } });
+  const owner = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } });
   expect(owner.status).toBe(200);
   ownerTok = owner.body.token;
   businessId = owner.body.user.businessId;

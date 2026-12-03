@@ -45,7 +45,7 @@ describe("candidates endpoint (ported from Lityang's serve.ts)", () => {
 
   beforeAll(async () => {
     const reg = await api("POST", "/api/auth/login", {
-      body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" },
+      body: { email: "demo@shiftcover-test.local", password: "admin123" },
     });
     if (reg.status !== 200) throw new Error(`demo login failed: ${reg.status} ${JSON.stringify(reg.body)}`);
     token = reg.body.token;
