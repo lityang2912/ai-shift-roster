@@ -361,25 +361,19 @@ export const routes: RouteDef[] = [
           const day = body.openingHours[wd] ?? body.openingHours[String(wd)];
           if (day) shop.openingHours[wd as 0] = { open: Number(day.open), close: Number(day.close) };
         }
-        // Shift templates belong to the shop's hours: when hours change, slide
-        // each template inside the new window; if the window shrank below the
-        // shift's duration, shorten the shift to fit (anchored at the window
-        // opening). Break window is clamped inside the shift. Otherwise
-        // Regenerate would silently keep shifts outside the stated hours.
+        // Shift templates belong to the shop's hours: when hours change, ALL
+        // templates of this shop re-anchor to the new window opening (slides
+        // earlier/later as needed), shortening if the window shrank below the
+        // shift duration. This makes "change hours → Regenerate" always move
+        // the shifts to the new hours — even when the old shift already fit.
         for (const t of b.roster.shiftTemplates.filter((x) => x.shopId === shop.id)) {
           const weekday = 1; // default window = Monday hours
           const win = shop.openingHours[weekday as 0] ?? shop.openingHours[1 as 0]!;
-          if (t.start < win.open || t.end > win.close) {
-            const duration = Math.min(t.end - t.start, win.close - win.open);
-            t.start = win.open;
-            t.end = win.open + duration;
-            t.breakWindowStart = Math.max(t.breakWindowStart, t.start);
-            t.breakWindowEnd = Math.min(t.breakWindowEnd, t.end);
-            if (t.breakWindowEnd < t.breakWindowStart) {
-              t.breakWindowStart = t.start;
-              t.breakWindowEnd = t.end;
-            }
-          }
+          const duration = Math.min(t.end - t.start, win.close - win.open);
+          t.start = win.open;
+          t.end = win.open + duration;
+          t.breakWindowStart = Math.max(win.open, Math.min(t.breakWindowStart, t.end));
+          t.breakWindowEnd = Math.max(t.breakWindowStart, Math.min(t.breakWindowEnd, t.end));
         }
       }
       return { branch: shop };
