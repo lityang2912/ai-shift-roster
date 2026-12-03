@@ -2,7 +2,7 @@
 // credentials, availability and branch permissions. Uses existing staff APIs.
 
 import { useCallback, useState } from "react";
-import { Copy, KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
+import { KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
 import { api, type Branch, type Staff } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, hhmm, Input,
@@ -23,9 +23,7 @@ export function StaffPage() {
   const [confirmRemove, setConfirmRemove] = useState<Staff | null>(null);
   const [busy, setBusy] = useState(false);
   const [credentials, setCredentials] = useState<{ username: string; tempPassword: string } | null>(null);
-  const [businessId, setBusinessId] = useState("");
 
-  const [bizCopied, setBizCopied] = useState(false);
   const run = useAction();
 
   const load = useCallback(async () => {
@@ -34,7 +32,6 @@ export function StaffPage() {
       const [s, b] = await Promise.all([api.staff(), api.branches()]);
       setStaff(s.staff);
       setBranches(b.branches);
-      setBusinessId(s.businessId);
     } catch (e) { setError(e instanceof Error ? e.message : "Failed to load staff"); } finally { setLoading(false); }
   }, []);
   useEffectOnce(() => { void load(); });
@@ -66,19 +63,6 @@ export function StaffPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-navy-800">Staff Management</h1>
-          {businessId && (
-            <button
-              className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 hover:text-navy-700"
-              onClick={async () => {
-                await navigator.clipboard.writeText(businessId).catch(() => {});
-                setBizCopied(true);
-                setTimeout(() => setBizCopied(false), 1500);
-              }}
-              title="Click to copy the Business ID — staff need it only if their username exists in multiple businesses">
-              <span>Business ID: <code className="rounded bg-slate-100 px-1">{businessId}</code></span>
-              {bizCopied ? <span className="text-emerald-600">copied ✓</span> : <Copy size={12} />}
-            </button>
-          )}
           <p className="text-xs text-slate-500">{staff.length} staff member(s)</p>
         </div>
         <Button onClick={() => setAddOpen(true)}><Plus size={14} /> Add staff</Button>

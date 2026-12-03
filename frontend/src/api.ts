@@ -385,6 +385,8 @@ export const api = {
   portalReplacements: () => GET<{ requests: ReplacementRequest[] }>("/api/staff-portal/replacements"),
   respondReplacement: (id: string, action: "accept" | "decline") => PATCH<{ request: ReplacementRequest; entry?: RosterEntry }>(`/api/staff-portal/replacements/${id}`, { action }),
   portalAttendance: () => GET<{ records: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[] }>("/api/staff-portal/attendance"),
+  clockIn: () => POST<{ record: { id: string; date: string; status: string; checkIn: string }; shiftStart: string | null }>("/api/staff-portal/attendance/clock-in"),
+  clockOut: () => POST<{ record: { id: string; date: string; status: string; checkOut: string } }>("/api/staff-portal/attendance/clock-out"),
   portalOffdays: () => GET<{ requests: OffDayRequest[] }>("/api/staff-portal/offdays"),
 };
 

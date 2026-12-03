@@ -22,6 +22,7 @@ import {
   cloneRosterState,
   hashPassword,
   verifyPassword,
+  type AttendanceStatus,
   type BusinessData,
   type ReplacementRequest,
   type User,
@@ -1237,6 +1238,60 @@ export const replacementRoutes: RouteDef[] = [
       const b = findBusiness(ctx.store, ctx.businessId);
       const { staffId } = requireStaffUser(ctx);
       return { records: b.attendance.filter((r) => r.staffId === staffId) };
+    },
+  },
+  {
+    // V13 staff self clock-in/out. Matches today's PUBLISHED shift to decide
+    // present vs late (late = clock-in after shift start + 15 min grace). If no
+    // published shift exists for today the punch is still recorded (unscheduled)
+    // so the owner sees it — never blocks the demo.
+    method: "POST", pattern: /^\/api\/staff-portal\/attendance\/clock-in$/, roles: "staff", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const now = new Date();
+      const date = now.toISOString().slice(0, 10);
+      const mins = now.getHours() * 60 + now.getMinutes();
+      if (b.attendance.some((r) => r.staffId === staffId && r.date === date && r.checkIn)) {
+        throw new ApiError(409, "Already clocked in today");
+      }
+      // find today's shift from the LATEST published roster (fallback: draft)
+      const published = [...b.published].reverse().find((p) => p.weekStart === mondayOf(date));
+      const shift = (published ?? b.roster).entries.find(
+        (e) => e.staffId === staffId && e.date === date,
+      );
+      const graceMin = 15;
+      const status: AttendanceStatus = shift && mins > shift.start + graceMin ? "late" : "present";
+      const note = shift
+        ? (status === "late"
+            ? `Clock-in ${minutesToHHMM(mins)} (shift starts ${minutesToHHMM(shift.start)})`
+            : `Clocked in on time (shift starts ${minutesToHHMM(shift.start)})`)
+        : "Unscheduled clock-in (no published shift for today)";
+      const record = {
+        id: ctx.store.newId("att"),
+        businessId: b.id,
+        staffId,
+        date,
+        checkIn: now.toISOString(),
+        status,
+        note,
+        assumed: true,
+      };
+      b.attendance.push(record);
+      ctx.store.notify(b, { userId: null, staffId, type: "info", message: `${ctx.user.name} clocked in ${status === "late" ? "LATE" : ""} at ${minutesToHHMM(mins)}.` });
+      return { record, shiftStart: shift ? minutesToHHMM(shift.start) : null };
+    },
+  },
+  {
+    method: "POST", pattern: /^\/api\/staff-portal\/attendance\/clock-out$/, roles: "staff", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const now = new Date();
+      const date = now.toISOString().slice(0, 10);
+      const record = b.attendance.find((r) => r.staffId === staffId && r.date === date && r.checkIn && !r.checkOut);
+      if (!record) throw new ApiError(409, "No clock-in found for today — clock in first");
+      record.checkOut = now.toISOString();
+      ctx.store.notify(b, { userId: null, staffId, type: "info", message: `${ctx.user.name} clocked out at ${minutesToHHMM(now.getHours() * 60 + now.getMinutes())}.` });
+      return { record };
     },
   },
 
