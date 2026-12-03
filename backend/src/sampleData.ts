@@ -95,8 +95,6 @@ const seeds: StaffSeed[] = [
   { id: "tom", name: "Tom", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-a", "shop-b", "shop-c"], fixedOffDay: 0 }, // Sunday off
   { id: "nurul", name: "Nurul", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-a", "shop-b", "shop-c"], fixedOffDay: 6 }, // Saturday off
   { id: "farah", name: "Farah", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-a", "shop-b", "shop-c"] },
-  // The owner steps in as a cover when a staff member applies for leave.
-  { id: "owner-cover", name: "Owner (cover)", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b", "shop-c"] },
 ];
 
 export const sampleStaff: Staff[] = seeds.map((s) => ({
