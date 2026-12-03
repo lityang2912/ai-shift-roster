@@ -45,14 +45,14 @@ store.enablePersistence(process.env.DB_PATH ?? "data");
 // Idempotent: skipped when a Demo Business already exists in the loaded
 // store.json, so restarts never duplicate it.
 if (process.env.SEED_DEMO_BUSINESS === "1") {
-  const alreadySeeded = [...store.businesses.values()].some((b) => b.name === "Demo Business");
+  const alreadySeeded = [...store.businesses.values()].some((b) => b.name === "ShiftCover Sports");
   if (alreadySeeded) {
     console.log("  SEED_DEMO_BUSINESS: Demo Business already exists — skipping seed");
   } else {
     const { createRosterState } = await import("./src/chat/rosterStore");
     const { cloneRosterState } = await import("./src/store");
     const demoRoster = cloneRosterState(createRosterState(42));
-    const business = store.createBusiness("Demo Business", demoRoster, structuredClone(demoRoster.business));
+    const business = store.createBusiness("ShiftCover Sports", demoRoster, structuredClone(demoRoster.business));
     const owner = store.createUser({
       businessId: business.id, role: "owner", name: "Demo Owner",
       email: "demo@shiftcover-test.local", password: "DemoOwner123",
