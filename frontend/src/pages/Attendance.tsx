@@ -13,14 +13,17 @@ export function AttendancePage() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [fStaff, setFStaff] = useState("");
   const [fDate, setFDate] = useState("");
   const [edit, setEdit] = useState<AttendanceRecord | null>(null);
   const run = useAction();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     setError("");
+    // Refresh: dim the existing table instead of collapsing to a spinner.
+    if (isRefresh) setRefreshing(true);
     try {
       const params = new URLSearchParams();
       if (fStaff) params.set("staffId", fStaff);
@@ -28,7 +31,7 @@ export function AttendancePage() {
       const [a, s] = await Promise.all([api.attendance(params.toString() ? `?${params}` : ""), api.staff()]);
       setRecords(a.records);
       setStaff(s.staff);
-    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load attendance"); } finally { setLoading(false); }
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load attendance"); } finally { setLoading(false); setRefreshing(false); }
   }, [fStaff, fDate]);
   useEffectOnce(() => { void load(); });
 
@@ -68,7 +71,7 @@ export function AttendancePage() {
           </Select>
           <Input type="date" value={fDate} onChange={(e) => setFDate(e.target.value)} className="w-40" />
           <Button variant="secondary" onClick={() => { setFStaff(""); setFDate(""); }}><Filter size={13} /> Clear</Button>
-          <Button variant="secondary" onClick={() => { void load(); }}><Clock size={13} /> Refresh</Button>
+          <Button variant="secondary" onClick={() => { void load(true); }} disabled={refreshing}><Clock size={13} className={refreshing ? "animate-spin" : ""} /> Refresh</Button>
         </div>
       </div>
 
@@ -86,8 +89,8 @@ export function AttendancePage() {
         {records.length === 0 ? (
           <EmptyState title="No attendance records" hint="Records appear here once created (API or future attendance devices). Every record starts as ASSUMED until you confirm it." />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className={"overflow-x-auto" + (refreshing ? " opacity-50 pointer-events-none" : "")}>
+            <table aria-label="Attendance records" className="w-full text-sm">
               <thead>
                 <tr className="text-left text-[11px] uppercase text-slate-400">
                   <th className="pb-1">Date</th><th>Staff</th><th>Status</th><th>Check-in/out</th><th>Source</th><th></th>
@@ -145,3 +148,7 @@ export function AttendancePage() {
     </div>
   );
 }
+
+
+
+

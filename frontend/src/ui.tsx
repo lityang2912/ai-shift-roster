@@ -6,7 +6,7 @@ import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from "lucide-r
 
 // ── Button ───────────────────────────────────────────────────────────────────
 type ButtonVariant = "primary" | "secondary" | "danger" | "ghost" | "success";
-export function Button({ variant = "primary", className = "", loading, children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; loading?: boolean }) {
+export function Button({ variant = "primary", className = "", loading, children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & React.RefAttributes<HTMLButtonElement> & { variant?: ButtonVariant; loading?: boolean }) {
   const styles: Record<ButtonVariant, string> = {
     primary: "bg-navy-600 text-white hover:bg-navy-700 disabled:bg-navy-300",
     secondary: "bg-white text-navy-700 border border-slate-300 hover:bg-slate-50",
@@ -108,15 +108,35 @@ export function ConfirmDialog({ open, title, message, confirmLabel = "Confirm", 
   open: boolean; title: string; message: ReactNode; confirmLabel?: string;
   tone?: ButtonVariant; onConfirm: () => void; onCancel: () => void; busy?: boolean;
 }) {
+  const confirmBtn = useRef<HTMLButtonElement>(null);
+  // Focus trap: focus the confirm button on open, Escape closes, Tab cycles
+  // between the two dialog buttons only.
+  useEffect(() => {
+    if (!open) return;
+    confirmBtn.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); onCancel(); }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        (document.activeElement === confirmBtn.current
+          ? confirmBtn.current?.previousElementSibling as HTMLElement | null
+          : confirmBtn.current)?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onCancel]);
+
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-900/40 p-4" onClick={onCancel}>
-      <div className="w-full max-w-sm rounded-xl2 bg-white p-5 shadow-lg" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-sm rounded-xl2 bg-white p-5 shadow-lg" onClick={(e) => e.stopPropagation()}
+        role="alertdialog" aria-modal="true" aria-label={title}>
         <h3 className="mb-1 text-sm font-semibold text-navy-800">{title}</h3>
         <div className="mb-4 text-sm text-slate-600">{message}</div>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onCancel}>Cancel</Button>
-          <Button variant={tone} onClick={onConfirm} loading={busy}>{confirmLabel}</Button>
+          <Button ref={confirmBtn} variant={tone} onClick={onConfirm} loading={busy}>{confirmLabel}</Button>
         </div>
       </div>
     </div>
@@ -126,13 +146,35 @@ export function ConfirmDialog({ open, title, message, confirmLabel = "Confirm", 
 // ── Modal (generic form dialog) ──────────────────────────────────────────────
 export function Modal({ open, title, onClose, children, wide }: { open: boolean; title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Focus trap: focus the dialog on open, Escape closes, Tab cycles inside.
+  useEffect(() => {
+    if (!open) return;
+    ref.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); onClose(); }
+      if (e.key === "Tab" && ref.current) {
+        const focusables = ref.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        else if (!ref.current.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy-900/40 p-4 py-10" onClick={onClose}>
-      <div ref={ref} className={`w-full ${wide ? "max-w-2xl" : "max-w-md"} rounded-xl2 bg-white shadow-lg`} onClick={(e) => e.stopPropagation()}>
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
+        className={`w-full ${wide ? "max-w-2xl" : "max-w-md"} rounded-xl2 bg-white shadow-lg outline-none`} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
           <h3 className="text-sm font-semibold text-navy-800">{title}</h3>
-          <button onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100"><X size={16} /></button>
+          <button onClick={onClose} aria-label="Close dialog" className="rounded p-1 text-slate-400 hover:bg-slate-100"><X size={16} /></button>
         </div>
         <div className="p-4">{children}</div>
       </div>

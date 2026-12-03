@@ -48,7 +48,7 @@ export default function OwnerLayout() {
             <div className="truncate text-[11px] text-navy-200">{business?.name ?? "—"}</div>
           </div>
         ) : null}
-        <button className="ml-auto rounded p-1 hover:bg-navy-700 lg:hidden" onClick={() => setMobileOpen(false)}><X size={16} /></button>
+        <button aria-label="Close navigation menu" className="ml-auto rounded p-1 hover:bg-navy-700 lg:hidden" onClick={() => setMobileOpen(false)}><X size={16} /></button>
       </div>
       <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
         {NAV.map(({ to, label, icon: Icon, ready, note }) =>
@@ -122,3 +122,4 @@ export default function OwnerLayout() {
     </div>
   );
 }
+

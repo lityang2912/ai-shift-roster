@@ -222,7 +222,7 @@ function ProposalCard({ proposal, suggestions, onApply, onReject, applying }: {
         <details className="mb-2">
           <summary className="cursor-pointer text-navy-600">Preview roster after applying ({preview.entries.length} entries)</summary>
           <div className="mt-1 max-h-40 overflow-y-auto rounded bg-white p-2">
-            <table className="w-full text-[11px]">
+            <table aria-label="Proposed roster preview" className="w-full text-[11px]">
               <tbody>
                 {preview.entries.filter((e) => touchedIds.has(e.id) || e.id.startsWith("proposed-")).slice(0, 20).map((e) => (
                   <tr key={e.id} className="border-t border-slate-100">
@@ -320,3 +320,4 @@ function ActionLine({ action: a }: { action: ChatAction }) {
       return <span>{label}</span>;
   }
 }
+

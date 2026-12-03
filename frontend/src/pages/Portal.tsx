@@ -8,7 +8,7 @@ import { useNavigate } from "react-router-dom";
 import {
   CalendarDays, CalendarPlus, Check, ClipboardList, Download, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
-import { api, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
+import { api, friendlyError, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
 import { useAuth } from "../auth";
 import { whatsappShareUrl } from "../export";
 import {
@@ -28,14 +28,18 @@ export function PortalPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<PortalData | null>(null);
   const [loading, setLoading] = useState(true);
+  // Per-card loading on manual refresh: cards keep their content and dim
+  // instead of the whole page collapsing to a spinner (avoids layout jump).
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<{ request: ReplacementRequest; action: "accept" | "decline" } | null>(null);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const run = useAction();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     setError("");
+    if (isRefresh) setRefreshing(true); // dim content, keep layout (no flash)
     try {
       const [roster, replacements, attendance, offdays] = await Promise.all([
         api.portalRoster().catch(() => null),
@@ -44,7 +48,7 @@ export function PortalPage() {
         api.portalOffdays().catch(() => ({ requests: [] })),
       ]);
       setData({ roster, replacements: replacements.requests, attendance: attendance.records, offdays: offdays.requests });
-    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); }
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); setRefreshing(false); }
   }, []);
   useEffectOnce(() => { void load(); });
 
@@ -87,7 +91,9 @@ export function PortalPage() {
           </div>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => { void load(); }}><RefreshCw size={14} /></Button>
+          <Button variant="secondary" onClick={() => { void load(true); }} disabled={refreshing} aria-label="Refresh portal data">
+            <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
+          </Button>
           <Button variant="ghost" onClick={() => { logout(); navigate("/staff-login"); }}><LogOut size={14} /> Log out</Button>
         </div>
       </header>
@@ -183,7 +189,7 @@ export function PortalPage() {
       )}
 
       {/* Request an off day (F9: optional reason + MC/proof attachment) */}
-      <OffDayRequestForm onDone={load} />
+      <OffDayRequestForm onDone={() => load(true)} />
 
       {/* Off-day requests (engine allocation outcomes) */}
       <Card title="My off-day requests">
@@ -221,7 +227,7 @@ export function PortalPage() {
         {data.attendance.length === 0 ? (
           <EmptyState title="No attendance records" />
         ) : (
-          <table className="w-full text-sm">
+          <table aria-label="My attendance" className="w-full text-sm">
             <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Date</th><th>Status</th><th>Check-in</th><th>Check-out</th></tr></thead>
             <tbody>
               {data.attendance.map((a) => (
@@ -284,7 +290,7 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
       setDate(""); setNote(""); setFile(null);
       await onDone();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Request failed");
+      setFormError(friendlyError(err));
     } finally {
       setSubmitting(false);
     }
@@ -336,3 +342,5 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
     </Card>
   );
 }
+
+
