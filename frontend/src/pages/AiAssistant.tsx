@@ -105,6 +105,18 @@ export function AiAssistantPage() {
             {turns.length === 0 && (
               <div className="space-y-3">
                 <EmptyState title="Ask your scheduling assistant" hint="It proposes changes; you review and apply them. Nothing changes without your confirmation." />
+                {/* How it works — inline with the empty state so new users see the flow before chatting */}
+                <details className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
+                  <summary className="cursor-pointer text-xs font-semibold text-slate-500">ℹ️ How it works</summary>
+                  <ol className="mt-2 space-y-1">
+                    {["Instruction (EN / BM / 中文) → AI proposes → hard rules validated → you Apply"].map((t) => <li key={t}>{t}</li>)}
+                  </ol>
+                  <ul className="mt-2 space-y-1">
+                    <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Nothing applies without your confirmation</li>
+                    <li className="flex gap-1.5"><Check size={12} className="mt-0.5 text-emerald-600" /> Blocked proposals cannot be applied</li>
+                    <li className="flex gap-1.5"><RotateCcw size={12} className="mt-0.5 text-navy-500" /> Applied by mistake? Use "Undo last AI change" in the side panel</li>
+                  </ul>
+                </details>
                 <div className="space-y-1.5">
                   <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500"><CircleHelp size={12} /> Try an example</p>
                   {EXAMPLES.map((ex) => (

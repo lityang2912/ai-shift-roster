@@ -128,39 +128,48 @@ export function RosterPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
+      {/* Header — primary actions visible on mobile, tools grouped below */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-navy-800">Shift Roster</h1>
           <p className="text-xs text-slate-500">Week {data.weekStart} (Mon–Sun) · <Badge tone="amber">draft</Badge></p>
         </div>
+        {/* Primary actions: always visible */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-slate-300 p-0.5">
-            <button onClick={() => setView("week")} className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${view === "week" ? "bg-navy-600 text-white" : "text-navy-600"}`}><List size={13} /> Week</button>
-            <button onClick={() => setView("timeline")} className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${view === "timeline" ? "bg-navy-600 text-white" : "text-navy-600"}`}><Clock size={13} /> Timeline</button>
-          </div>
-          <Select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="w-36">
-            <option value="all">All branches</option>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </Select>
-          <Button onClick={() => setAddOpen(true)} variant="secondary"><Plus size={14} /> Add shift</Button>
-          <Button onClick={() => setSwapOpen(true)} variant="secondary"><Shuffle size={14} /> Swap</Button>
-          {/* Seed control (Lityang's bench): same seed = same roster */}
-          <Input
-            type="number"
-            value={seed ?? ""}
-            onChange={(e) => setSeed(e.target.value === "" ? null : Number(e.target.value))}
-            placeholder="Seed"
-            title="Same seed reproduces the same roster; change it for an alternative plan"
-            className="w-20"
-          />
           <Button onClick={doGenerate} loading={busy}><RefreshCw size={14} /> {entries.length ? "Regenerate" : "Generate"}</Button>
-          <Button variant="ghost" onClick={() => setShowHours(!showHours)} title="Staff weekly hours monitor">
-            <Clock size={13} /> Hours
-          </Button>
-          <Button variant="secondary" onClick={doExport}>WhatsApp export</Button>
           <Button variant="success" onClick={() => setPublishOpen(true)}><Send size={14} /> Publish</Button>
         </div>
+      </div>
+
+      {/* Tools: view toggle + filters, wrap cleanly on mobile */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex rounded-lg border border-slate-300 p-0.5">
+          <button onClick={() => setView("week")} className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${view === "week" ? "bg-navy-600 text-white" : "text-navy-600"}`}><List size={13} /> Week</button>
+          <button onClick={() => setView("timeline")} className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${view === "timeline" ? "bg-navy-600 text-white" : "text-navy-600"}`}><Clock size={13} /> Timeline</button>
+        </div>
+        <Select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="w-36">
+          <option value="all">All branches</option>
+          {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </Select>
+        {/* Seed control (Lityang's bench): same seed = same roster */}
+        <Input
+          type="number"
+          value={seed ?? ""}
+          onChange={(e) => setSeed(e.target.value === "" ? null : Number(e.target.value))}
+          placeholder="Seed"
+          title="Same seed reproduces the same roster; change it for an alternative plan"
+          className="w-20"
+        />
+        <Button variant="ghost" onClick={() => setShowHours(!showHours)} title="Staff weekly hours monitor">
+          <Clock size={13} /> Hours
+        </Button>
+      </div>
+
+      {/* Edit actions: secondary row */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button onClick={() => setAddOpen(true)} variant="secondary"><Plus size={14} /> Add shift</Button>
+        <Button onClick={() => setSwapOpen(true)} variant="secondary"><Shuffle size={14} /> Swap</Button>
+        <Button variant="secondary" onClick={doExport}>WhatsApp export</Button>
       </div>
 
       {showWarnings()}
@@ -369,6 +378,9 @@ function TimelineView({ dates, day, setDay, entries, branches, staffName, templa
                 {branch.name}
                 <Badge tone="navy">required ≥ {required}</Badge>
               </div>
+              <p className="mb-1 flex items-center gap-1 text-[11px] text-slate-400 sm:hidden">
+                ← Swipe left / right to see the full 30-minute timeline →
+              </p>
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-[11px]">
                   <thead>
