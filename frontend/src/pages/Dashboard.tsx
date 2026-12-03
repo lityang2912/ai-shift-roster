@@ -103,7 +103,7 @@ export function DashboardPage() {
           {data.upcoming.length === 0 ? (
             <EmptyState title="No upcoming shifts" hint="Generate the weekly roster to populate the schedule." />
           ) : (
-            <table className="w-full text-sm">
+            <table aria-label="Upcoming shifts" className="w-full text-sm">
               <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Day</th><th>Staff</th><th>Branch</th><th>Shift</th><th>Time</th></tr></thead>
               <tbody>
                 {data.upcoming.map((s) => (
@@ -123,3 +123,4 @@ export function DashboardPage() {
     </div>
   );
 }
+

@@ -8,7 +8,7 @@ import {
   AlertTriangle, ChevronLeft, ChevronRight, Clock, List, Pin,
   Plus, RefreshCw, Send, Shuffle, Users,
 } from "lucide-react";
-import { api, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
+import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
 import {
   addDaysIso, Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field,
   hhmm, Input, Loading, Modal, Select, useAction, useEffectOnce, useToast,
@@ -382,7 +382,7 @@ function TimelineView({ dates, day, setDay, entries, branches, staffName, templa
                 ← Swipe left / right to see the full 30-minute timeline →
               </p>
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-[11px]">
+                <table aria-label="30-minute coverage timeline" className="w-full border-collapse text-[11px]">
                   <thead>
                     <tr>
                       <th className="sticky left-0 bg-white px-1 py-1 text-left text-slate-400">Staff</th>
@@ -472,7 +472,7 @@ function EditEntryModal({ entry, onClose, reload, staff, templates, dates }: {
       toast("success", "Shift updated");
       onClose();
     } catch (err) {
-      toast("error", err instanceof Error ? err.message : "Update failed");
+      toast("error", friendlyError(err));
     } finally { setBusy(false); }
   };
 
@@ -538,7 +538,7 @@ function AddEntryModal({ open, onClose, reload, staff, templates, dates, default
       onClose();
     } catch (err: any) {
       if (err?.details?.violations) setViolations(err.details.violations as string[]);
-      else toast("error", err instanceof Error ? err.message : "Add failed");
+      else toast("error", friendlyError(err));
     } finally { setBusy(false); }
   };
 
@@ -650,7 +650,7 @@ function SwapModal({ open, onClose, reload, entries, staff }: {
       onClose();
     } catch (err: any) {
       if (err?.details?.violations) setConflicts(err.details.violations as string[]);
-      else toast("error", err instanceof Error ? err.message : "Swap failed");
+      else toast("error", friendlyError(err));
     } finally { setBusy(false); }
   };
 
@@ -696,5 +696,7 @@ function SwapModal({ open, onClose, reload, entries, staff }: {
     </Modal>
   );
 }
+
+
 
 

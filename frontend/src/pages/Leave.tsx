@@ -16,6 +16,7 @@ export function LeavePage() {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [warnings, setWarnings] = useState<{ message: string }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [allocatingId, setAllocatingId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<ReplacementRequest | null>(null);
@@ -47,14 +48,15 @@ export function LeavePage() {
     }
   };
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     setError("");
+    if (isRefresh) setRefreshing(true);
     try {
       const [od, rep, st] = await Promise.all([api.offdays(), api.replacements(), api.staff()]);
       setOffdays(od.requests);
       setReplacements(rep.requests);
       setStaff(st.staff);
-    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load"); } finally { setLoading(false); }
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load"); } finally { setLoading(false); setRefreshing(false); }
   }, []);
   useEffectOnce(() => { void load(); });
 
@@ -137,7 +139,7 @@ export function LeavePage() {
           <p className="text-xs text-slate-500">{requested.length} pending off-day request(s) · {pendingReps.length} awaiting staff response</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => { void load(); }}><RefreshCw size={14} /></Button>
+          <Button variant="secondary" onClick={() => { void load(true); }} disabled={refreshing} aria-label="Refresh leave data"><RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /></Button>
           <Button onClick={() => setAllocAllOpen(true)} loading={busy} disabled={requested.length === 0}>
             <CalendarX2 size={14} /> Allocate all off-days (engine)
           </Button>
@@ -194,7 +196,7 @@ export function LeavePage() {
       {/* Replacement requests */}
       <Card title={<span className="flex items-center gap-2"><Users size={14} /> Replacement requests</span>}>
         {replacements.length === 0 ? (
-          <EmptyState title="No replacement requests" hint="Create them from the roster page: click an OPEN slot, then use the ranked suggestions." />
+          <EmptyState title="No replacement requests" hint="When a slot is open (e.g. after leave is allocated), open it on the Shift Roster page, pick a ranked suggestion, and the request will appear here for the chosen staff member to accept or decline." />
         ) : (
           <div className="space-y-2">
             {[...pendingReps, ...answeredReps].map((r) => (
@@ -230,7 +232,7 @@ export function LeavePage() {
           <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-sm font-semibold text-navy-700"><Paperclip size={14} /> {proofView.fileName}</span>
-              <button onClick={() => setProofView(null)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><X size={16} /></button>
+              <button onClick={() => setProofView(null)} aria-label="Close proof viewer" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><X size={16} /></button>
             </div>
             <img src={proofView.url} alt={proofView.fileName} className="max-h-[70vh] w-full rounded-lg object-contain" />
             <p className="mt-2 text-[11px] text-slate-400">Private attachment — signed link expires in 60 s; never shown to other staff or sent to the AI.</p>
@@ -286,3 +288,6 @@ export function LeavePage() {
     </div>
   );
 }
+
+
+
