@@ -1,16 +1,15 @@
 // Staff portal — mobile-first. Own published shifts, today's shift, team
 // roster, off-day request history with allocation outcomes, replacement
-// requests (accept/decline), attendance, published WhatsApp export.
+// requests (accept/decline), published roster.
 // Drafts and other staff's private records are never visible (server-enforced).
 
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CalendarDays, CalendarPlus, Check, ClipboardList, Download, LogOut, Paperclip, RefreshCw, Send, Users, X,
+  CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
 import { api, friendlyError, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
 import { useAuth } from "../auth";
-import { whatsappShareUrl } from "../export";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, hhmm, Loading,
   useAction, useEffectOnce, useToast,
@@ -19,7 +18,6 @@ import {
 interface PortalData {
   roster: { weekStart: string; publishedAt: string; entries: RosterEntry[] } | null;
   replacements: ReplacementRequest[];
-  attendance: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[];
   offdays: OffDayRequest[];
 }
 
@@ -34,17 +32,16 @@ export function PortalPage() {
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<{ request: ReplacementRequest; action: "accept" | "decline" } | null>(null);
   const [busy, setBusy] = useState(false);
-  const toast = useToast();
+
   const run = useAction();
 
   const load = useCallback(async (isRefresh = false) => {
     setError("");
     if (isRefresh) setRefreshing(true); // dim content, keep layout (no flash)
     try {
-      const [roster, replacements, attendance, offdays] = await Promise.all([
+      const [roster, replacements, offdays] = await Promise.all([
         api.portalRoster().catch(() => null),
         api.portalReplacements(),
-        api.portalAttendance().catch(() => ({ records: [] })),
         api.portalOffdays().catch(() => ({ requests: [] })),
       ]);
       setData({ roster, replacements: replacements.requests, offdays: offdays.requests });
@@ -62,12 +59,6 @@ export function PortalPage() {
     setBusy(false);
     if (ok) setConfirm(null);
   };
-
-  const copyRoster = () => run(async () => {
-    const r = await api.whatsappPublished();
-    await navigator.clipboard.writeText(r.text);
-    toast("info", "Published roster copied — paste into WhatsApp");
-  });
 
   if (loading) return <Loading />;
   if (error) return <div className="mx-auto max-w-2xl p-6"><ErrorState message={error} onRetry={load} /></div>;
