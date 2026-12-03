@@ -97,7 +97,7 @@ export interface ReplacementRequest {
   date: string;
   shopId: string;
   shiftTemplateId: string;
-  status: "pending" | "accepted" | "declined" | "cancelled";
+  status: "pending" | "accepted" | "declined" | "cancelled" | "undone";
   source: string;
   createdAt: string;
   respondedAt?: string;
@@ -356,6 +356,11 @@ export const api = {
   swap: (entryIdA: string, entryIdB: string, force?: boolean) =>
     POST<{ entryA: RosterEntry; entryB: RosterEntry; warnings: Warning[]; forced: boolean; violations: string[] }>("/api/roster/draft/swap", { entryIdA, entryIdB, force }),
   cancelReplacement: (id: string) => PATCH<{ request: ReplacementRequest }>(`/api/replacements/${id}/cancel`),
+  // fd7aba7: retarget a pending replacement to a different staff member.
+  retargetReplacement: (id: string, staffId: string, force?: boolean) =>
+    PATCH<{ request: ReplacementRequest; entry: RosterEntry; violations: string[] }>(`/api/replacements/${id}`, { staffId, force }),
+  // fd7aba7: undo an ACCEPTED replacement — covering staff released, slot re-opens.
+  undoReplacement: (id: string) => POST<{ request: ReplacementRequest; entry: RosterEntry }>(`/api/replacements/${id}/undo`),
   confirmAttendance: (id: string, b: { status?: string; checkIn?: string; checkOut?: string; note?: string }) =>
     PATCH<{ record: AttendanceRecord }>(`/api/attendance/${id}`, b),
 

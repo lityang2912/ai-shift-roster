@@ -3,11 +3,11 @@
 // acceptance; owners may cancel unanswered requests.
 
 import { useCallback, useState } from "react";
-import { Ban, CalendarX2, Eye, Paperclip, RefreshCw, Send, Users, X } from "lucide-react";
+import { Ban, CalendarX2, Eye, Paperclip, RefreshCw, RotateCcw, Send, Users, X } from "lucide-react";
 import { api, type LeaveAttachment, type OffDayRequest, type ReplacementRequest, type Staff } from "../api";
 import {
-  Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Loading,
-  useAction, useEffectOnce, useToast,
+  Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field, Loading,
+  Modal, Select, useAction, useEffectOnce, useToast,
 } from "../ui";
 
 export function LeavePage() {
@@ -19,6 +19,9 @@ export function LeavePage() {
   const [error, setError] = useState("");
   const [allocatingId, setAllocatingId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<ReplacementRequest | null>(null);
+  const [retargetTarget, setRetargetTarget] = useState<ReplacementRequest | null>(null);
+  const [retargetStaffId, setRetargetStaffId] = useState("");
+  const [undoTarget, setUndoTarget] = useState<ReplacementRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [proofView, setProofView] = useState<{ url: string; fileName: string; mimeType: string } | null>(null);
   const [proofLoading, setProofLoading] = useState(false);
@@ -56,6 +59,29 @@ export function LeavePage() {
   useEffectOnce(() => { void load(); });
 
   const staffName = (id: string) => staff.find((s) => s.id === id)?.name ?? id;
+
+  // fd7aba7: retarget a PENDING replacement to different staff (server re-checks
+  // hard rules; force flag pins + flags, matching manual-add override semantics).
+  const retarget = async (req: ReplacementRequest, newStaffId: string, force?: boolean) => {
+    setBusy(true);
+    const ok = await run(async () => {
+      await api.retargetReplacement(req.id, newStaffId, force);
+      await load();
+    }, `Replacement retargeted to ${staffName(newStaffId)}`);
+    setBusy(false);
+    if (ok) setRetargetTarget(null);
+  };
+
+  // fd7aba7: undo an ACCEPTED replacement — covering staff released, slot re-opens.
+  const undoAccepted = async (req: ReplacementRequest) => {
+    setBusy(true);
+    const ok = await run(async () => {
+      await api.undoReplacement(req.id);
+      await load();
+    }, "Replacement undone — slot re-opened, covering staff released");
+    setBusy(false);
+    if (ok) setUndoTarget(null);
+  };
 
   // Engine allocation (V11: no owner approval gate — the engine decides).
   const allocate = async (req: OffDayRequest) => {
@@ -173,11 +199,19 @@ export function LeavePage() {
                 <div>
                   <span className="font-medium text-navy-700">{staffName(r.staffId)}</span>
                   <span className="ml-2 text-slate-500">{dayName(r.date)} {r.date}</span>
-                  <Badge className="ml-2" tone={r.status === "pending" ? "amber" : r.status === "accepted" ? "green" : r.status === "declined" ? "red" : "grey"}>{r.status}</Badge>
+                  <Badge className="ml-2" tone={r.status === "pending" ? "amber" : r.status === "accepted" ? "green" : r.status === "declined" ? "red" : r.status === "undone" ? "amber" : "grey"}>{r.status}</Badge>
                 </div>
-                {r.status === "pending" && (
-                  <Button variant="ghost" onClick={() => setCancelTarget(r)}><Ban size={12} /> Cancel</Button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {r.status === "pending" && (
+                    <>
+                      <Button variant="secondary" onClick={() => setRetargetTarget(r)}><RefreshCw size={12} /> Retarget</Button>
+                      <Button variant="ghost" onClick={() => setCancelTarget(r)}><Ban size={12} /> Cancel</Button>
+                    </>
+                  )}
+                  {r.status === "accepted" && (
+                    <Button variant="ghost" onClick={() => setUndoTarget(r)}><RotateCcw size={12} /> Undo</Button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -204,6 +238,38 @@ export function LeavePage() {
       <ConfirmDialog open={cancelTarget !== null} busy={busy} title="Cancel replacement request?"
         message={cancelTarget ? `The request to ${staffName(cancelTarget.staffId)} for ${cancelTarget.date} will be cancelled. The slot stays open.` : ""}
         confirmLabel="Cancel request" tone="danger" onConfirm={cancel} onCancel={() => setCancelTarget(null)} />
+
+      {/* fd7aba7: retarget a pending replacement to a different staff member */}
+      <Modal open={retargetTarget !== null} title="Retarget replacement" onClose={() => setRetargetTarget(null)}>
+        {retargetTarget && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-500">
+              {dayName(retargetTarget.date)} {retargetTarget.date} — currently assigned to{" "}
+              <strong>{staffName(retargetTarget.staffId)}</strong> (still pending their response). Pick a different staff member;
+              hard rules are re-checked by the server.
+            </p>
+            <Field label="New replacement staff">
+              <Select value={retargetStaffId} onChange={(e) => setRetargetStaffId(e.target.value)}>
+                <option value="">Select…</option>
+                {staff.filter((s) => s.active && s.id !== retargetTarget.staffId).map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setRetargetTarget(null)}>Cancel</Button>
+              <Button onClick={() => retarget(retargetTarget, retargetStaffId)} loading={busy} disabled={!retargetStaffId}>
+                Retarget
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* fd7aba7: undo an accepted replacement (release covering staff, re-open slot) */}
+      <ConfirmDialog open={undoTarget !== null} busy={busy} title="Undo accepted replacement?"
+        message={undoTarget ? `${staffName(undoTarget.staffId)} will be released from covering ${dayName(undoTarget.date)} ${undoTarget.date}; the slot re-opens (still marked with the leave holder) so you can arrange other cover. Only possible while the roster hasn't been republished.` : ""}
+        confirmLabel="Yes, undo" tone="danger" onConfirm={() => undoAccepted(undoTarget!)} onCancel={() => setUndoTarget(null)} />
     </div>
   );
 }
