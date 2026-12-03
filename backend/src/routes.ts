@@ -147,25 +147,12 @@ export const routes: RouteDef[] = [
 
   // ══ auth ══════════════════════════════════════════════════════════════════
   {
-    method: "POST", pattern: /^\/api\/auth\/register$/, handler: (ctx, body) => {
-      const name = requireString(body, "name", { max: 80 });
-      const email = requireEmail(body);
-      const password = requirePassword(body);
-      const businessName = requireString(body, "businessName", { max: 120 });
-      if (ctx.store.findUserByEmail(email)) throw new ApiError(409, "Email already registered");
-      // V11: production registration creates an EMPTY business — no sample
-      // staff/branches/roster. Pass demo:true only for sandbox/evaluation.
-      const demo = body.demo === true;
-      const businessRules = structuredClone(demo ? createRosterState(42).business : defaultBusinessRules());
-      const roster: RosterState = demo
-        ? cloneRosterState(createRosterState(42))
-        : { weekStart: nextMonday(), business: structuredClone(businessRules), shops: [], shiftTemplates: [], staff: [], offDayRequests: [], entries: [], warnings: [], seed: 42 };
-      const business = ctx.store.createBusiness(businessName, roster, businessRules);
-      const owner = ctx.store.createUser({
-        businessId: business.id, role: "owner", name, email, password,
-      });
-      const session = ctx.store.createSession(owner);
-      return { token: session.token, user: publicUser(owner), business: { id: business.id, name: business.name, weekStart: business.roster.weekStart } };
+    // Registration is disabled: the system has only owner and staff roles.
+    // Owner accounts are provisioned by the administrator; staff accounts are
+    // created by owners via POST /api/staff (account.username). This endpoint
+    // rejects all self-service account creation.
+    method: "POST", pattern: /^\/api\/auth\/register$/, handler: () => {
+      throw new ApiError(403, "Registration is disabled. Owner accounts are provisioned by the administrator; staff accounts are created by owners in Staff Management.");
     },
   },
   {

@@ -21,7 +21,7 @@ function AuthShell({ title, subtitle, children, footer }: { title: string; subti
         </div>
         <h2 className="mb-4 text-sm font-semibold text-navy-700">{title}</h2>
         {children}
-        <div className="mt-4 border-t border-slate-100 pt-3 text-center text-xs text-slate-500">{footer}</div>
+        {footer && <div className="mt-4 border-t border-slate-100 pt-3 text-center text-xs text-slate-500">{footer}</div>}
       </div>
     </div>
   );
@@ -50,7 +50,7 @@ export function OwnerLoginPage() {
   };
 
   return (
-    <AuthShell title="Owner login" subtitle="Workforce scheduling for multi-branch retail" footer={<span>New business? <Link className="font-medium text-navy-600 hover:underline" to="/register">Create an account</Link></span>}>
+    <AuthShell title="Owner login" subtitle="Workforce scheduling for multi-branch retail" footer={null}>
       <form onSubmit={submit} className="flex flex-col gap-3">
         <Field label="Email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="owner@business.com" autoComplete="email" /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="current-password" /></Field>
@@ -62,48 +62,9 @@ export function OwnerLoginPage() {
   );
 }
 
-export function OwnerRegisterPage() {
-  const { registerOwner } = useAuth();
-  const navigate = useNavigate();
-  const [form, setForm] = useState({ name: "", email: "", password: "", confirm: "", businessName: "" });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const run = useAction();
-
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const errs: Record<string, string> = {};
-    if (!form.name.trim()) errs.name = "Name is required.";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) errs.email = "Valid email required.";
-    if (form.password.length < 8) errs.password = "At least 8 characters.";
-    if (form.password !== form.confirm) errs.confirm = "Passwords do not match.";
-    if (!form.businessName.trim()) errs.businessName = "Business name is required.";
-    setErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-    setBusy(true);
-    const ok = await run(async () => {
-      await registerOwner({ name: form.name, email: form.email, password: form.password, businessName: form.businessName });
-    }, "Business created");
-    setBusy(false);
-    if (ok) navigate("/dashboard");
-  };
-
-  return (
-    <AuthShell title="Create your business" subtitle="Owner account registration" footer={<span>Already registered? <Link className="font-medium text-navy-600 hover:underline" to="/login">Log in</Link></span>}>
-      <form onSubmit={submit} className="flex flex-col gap-3">
-        <Field label="Your name" error={errors.name}><Input value={form.name} onChange={set("name")} placeholder="Jane Tan" /></Field>
-        <Field label="Email" error={errors.email}><Input type="email" value={form.email} onChange={set("email")} placeholder="owner@business.com" /></Field>
-        <Field label="Password" error={errors.password} hint="Minimum 8 characters"><Input type="password" value={form.password} onChange={set("password")} /></Field>
-        <Field label="Confirm password" error={errors.confirm}><Input type="password" value={form.confirm} onChange={set("confirm")} /></Field>
-        <Field label="Business name" error={errors.businessName}><Input value={form.businessName} onChange={set("businessName")} placeholder="Jane's Retail Group" /></Field>
-        <Button type="submit" loading={busy}>Create business</Button>
-        <p className="text-[11px] text-slate-400">Your business starts empty — add branches and staff from the dashboard.</p>
-      </form>
-    </AuthShell>
-  );
-}
+// Registration removed: the system has only owner and staff roles. Owner
+// accounts are provisioned by the administrator; staff accounts are created
+// by owners in Staff Management.
 
 export function StaffLoginPage() {
   const { loginStaff, user } = useAuth();

@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useAuth } from "./auth";
 import { Loading } from "./ui";
 import OwnerLayout from "./OwnerLayout";
-import { ChangePasswordPage, OwnerLoginPage, OwnerRegisterPage, StaffLoginPage } from "./pages/Auth";
+import { ChangePasswordPage, OwnerLoginPage, StaffLoginPage } from "./pages/Auth";
 import { DashboardPage } from "./pages/Dashboard";
 import { RosterPage } from "./pages/Roster";
 import { StaffPage } from "./pages/StaffPage";
@@ -41,7 +41,6 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<OwnerLoginPage />} />
-      <Route path="/register" element={<OwnerRegisterPage />} />
       <Route path="/staff-login" element={<StaffLoginPage />} />
       <Route path="/change-password" element={<Protected><ChangePasswordPage /></Protected>} />
 
@@ -65,3 +64,4 @@ export default function App() {
     </Routes>
   );
 }
+
