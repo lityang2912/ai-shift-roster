@@ -92,8 +92,8 @@ export default function OwnerLayout() {
     return (
       <div className="page-fade flex h-screen flex-col overflow-hidden bg-white">
         {/* AI-mode top bar: identity + logout only (no nav chrome) */}
-        <header className="flex shrink-0 items-center justify-between bg-navy-800 px-4 py-3">
-          <div className="flex items-center gap-2 px-1">
+        <header className="flex shrink-0 items-center justify-between bg-navy-800">
+          <div className="flex items-center gap-2 px-3 py-4">
             <CalendarDays size={22} className="shrink-0 text-sky-300" />
             <div className="min-w-0">
               <div className="truncate text-sm font-bold text-white">ShiftCover</div>
