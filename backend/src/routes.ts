@@ -447,13 +447,33 @@ export const routes: RouteDef[] = [
     method: "PUT", pattern: /^\/api\/settings$/, roles: "owner", handler: (ctx, body) => {
       const b = findBusiness(ctx.store, ctx.businessId);
       const s = b.settings;
+      // Per-field bounds: 0 or absurd values would silently break the engine
+      // (e.g. maxHoursPerDay=0 makes every assignment illegal; 25h/day is
+      // impossible). Limits mirror the frontend input constraints.
+      const BOUNDS: Record<string, { min: number; max: number }> = {
+        maxHoursPerDay: { min: 1, max: 24 },
+        maxHoursPerWeek: { min: 1, max: 80 },
+        maxSpreadOverHours: { min: 1, max: 24 },
+        breakRequiredAfterHours: { min: 1, max: 12 },
+        mealBreakMinutes: { min: 0, max: 120 },
+        minRestGapHours: { min: 0, max: 24 },
+        restDaysPerWeek: { min: 0, max: 7 },
+        offdayRequestsPerWeek: { min: 0, max: 7 },
+      };
+      const errors: string[] = [];
       for (const key of ["maxHoursPerDay", "maxHoursPerWeek", "maxSpreadOverHours", "breakRequiredAfterHours", "mealBreakMinutes", "minRestGapHours", "restDaysPerWeek", "offdayRequestsPerWeek"] as const) {
         if (body[key] !== undefined) {
           const n = Number(body[key]);
-          if (!Number.isFinite(n) || n < 0) throw new ApiError(422, `${key} must be a non-negative number`);
+          if (!Number.isFinite(n) || n < 0) { errors.push(`${key} must be a non-negative number`); continue; }
+          const bnd = BOUNDS[key]!;
+          if (n < bnd.min || n > bnd.max) {
+            errors.push(`${key} must be between ${bnd.min} and ${bnd.max}`);
+            continue;
+          }
           (s as any)[key] = n;
         }
       }
+      if (errors.length > 0) throw new ApiError(422, errors.join("; "));
       if (body.offdayDeadline !== undefined) {
         const wd = Number(body.offdayDeadline.weekday);
         const time = Number(body.offdayDeadline.time);
