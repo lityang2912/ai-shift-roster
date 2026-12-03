@@ -125,12 +125,18 @@ export function checkAssignment(
   }
 
   const sameDay = existing.filter((e) => e.staffId === staffId && e.date === date);
+  const candidateIsOt = ctx.shopById.get(shopId)?.ot === true;
 
-  // Rule 1: one shift per staff per day.
-  if (sameDay.length > 0) violations.push("DOUBLE_BOOKED");
+  // Rule 1: one shift per staff per day — EXCEPT an OT-shop shift may be a
+  // second shift on the same day (day shift + evening OT, no overlap, uncapped
+  // hours). Any non-OT same-day entry still blocks, and two OT shifts clash too.
+  if (sameDay.length > 0) {
+    if (!candidateIsOt || sameDay.some((e) => ctx.shopById.get(e.shopId)?.ot === true)) {
+      violations.push("DOUBLE_BOOKED");
+    }
+  }
 
   // Rule 4: daily hours (including this shift).
-  const candidateIsOt = ctx.shopById.get(shopId)?.ot === true;
   const dailyMinutes = sameDay
     .filter((e) => !isOtEntry(ctx, e))
     .reduce((sum, e) => sum + (e.end - e.start), 0) + (candidateIsOt ? 0 : shift.end - shift.start);

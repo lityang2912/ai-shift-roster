@@ -265,16 +265,25 @@ describe("change remarks, audit log & 'can't work' filtering", () => {
     const state = createRosterState();
     // Same shop, different days: a legal swap under the one-shift-per-shop config
     // (cross-shop swaps can collide with allowedShopIds / rest-gap rules).
-    const a = state.entries.find((e) => e.shopId === "shop-a" && e.date === "2026-12-07")!; // kumar
-    const b = state.entries.find((e) => e.shopId === "shop-a" && e.date === "2026-12-09")!; // ali (free both days)
-    const actions: ChatAction[] = [{ type: "swap", entryIdA: a!.id, entryIdB: b!.id }];
+    // Find any LEGAL swap pair dynamically: two entries of different staff on
+    // different dates where the swapped assignment passes hard rules.
+    let pair: { aId: string; bId: string } | null = null;
+    outer: for (const x of state.entries) {
+      for (const y of state.entries) {
+        if (x.id === y.id || x.staffId === y.staffId || x.date === y.date) continue;
+        const v = validateActions(state, [{ type: "swap", entryIdA: x.id, entryIdB: y.id }]);
+        if (v.status === "ok") { pair = { aId: x.id, bId: y.id }; break outer; }
+      }
+    }
+    expect(pair, "expected at least one legal swap pair in the seeded roster").toBeTruthy();
+    const actions: ChatAction[] = [{ type: "swap", entryIdA: pair!.aId, entryIdB: pair!.bId }];
     const proposal = {
       id: "p-swapnote", createdAt: new Date().toISOString(), summary: "swap",
       actions, validation: validateActions(state, actions), status: "pending" as const,
     };
     applyProposal(state, proposal);
-    const ea = state.entries.find((e) => e.id === a!.id)!;
-    const eb = state.entries.find((e) => e.id === b!.id)!;
+    const ea = state.entries.find((e) => e.id === pair!.aId)!;
+    const eb = state.entries.find((e) => e.id === pair!.bId)!;
     expect(ea.changeNote).toContain("⇄");
     expect(ea.changeNote).toContain(state.staff.find((s) => s.id === eb.staffId)!.name); // swapped partner named
     expect(eb.changeNote).toContain("⇄");

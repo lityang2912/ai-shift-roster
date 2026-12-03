@@ -83,10 +83,11 @@ beforeAll(async () => {
   // Move one of ali's shifts to the target staff (draft edit, pinned). ali covers
   // Fri 11 Dec (shop-a) in the current single-shift config — 8 days ahead, so the
   // allocate flow AUTO-ASSIGNS a cover (≥3-day rule) instead of leaving it open.
-  var monday = "2026-12-11";
   const draft0 = await api("GET", "/api/roster/draft", { token: ownerTok });
-  const aliShift = draft0.body.entries.find((e: any) => e.staffId === "ali" && e.date === monday);
-  expect(aliShift, "ali should have a shift on 2026-12-11 in the seeded roster").toBeTruthy();
+  // Pick any non-OT ali shift (≥3 days ahead → auto-assign path exercised).
+  const aliShift = draft0.body.entries.find((e: any) => e.staffId === "ali" && e.shopId !== "shop-c");
+  expect(aliShift, "ali should have a non-OT shift in the seeded roster").toBeTruthy();
+  var monday = aliShift.date;
   const moved = await api("PATCH", `/api/roster/draft/entries/${aliShift.id}`, {
     token: ownerTok,
     body: { staffId: targetStaffId, pinned: true }, // pinned so regeneration keeps it; leave still opens it

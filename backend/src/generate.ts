@@ -74,6 +74,19 @@ export function generateRoster(input: GenerateInput): GenerateResult {
     template: ShiftTemplate,
   ): RankedCandidate[] => {
     const candidates = activeStaff.filter((s) => s.allowedShopIds.includes(shopId));
+    // OT slots (e.g. evening shop): spread them fairly — prefer staff with the
+    // fewest total shifts this week so nobody loses their rest day to OT stacking.
+    const isOtSlot = input.shops.find((x) => x.id === shopId)?.ot === true;
+    if (isOtSlot) {
+      const shiftCounts = new Map<string, number>();
+      for (const e of entries) shiftCounts.set(e.staffId, (shiftCounts.get(e.staffId) ?? 0) + 1);
+      return candidates
+        .map((s) => ({
+          staff: s,
+          score: (shiftCounts.get(s.id) ?? 0) + rng() * 0.001,
+        }))
+        .sort((a, b) => a.score - b.score);
+    }
     const scored = candidates.map((s) => {
       const weeklyMax = s.maxHoursPerWeek ?? input.business.maxHoursPerWeek;
       const score = scoreCandidate(
