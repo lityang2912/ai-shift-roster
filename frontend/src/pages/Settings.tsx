@@ -15,6 +15,7 @@ export function SettingsPage() {
   const [bizCopied, setBizCopied] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [numDrafts, setNumDrafts] = useState<Record<string, string>>({});
   const run = useAction();
 
   const load = useCallback(async () => {
@@ -29,10 +30,17 @@ export function SettingsPage() {
 
   const submit = async () => {
     if (!s) return;
+    const collected = collectSettings();
+    if ("error" in collected) {
+      setError(collected.error);
+      return;
+    }
+    setError("");
     setBusy(true);
     await run(async () => {
-      const saved = await api.updateSettings(s);
+      const saved = await api.updateSettings(collected);
       setS(saved.settings);
+      setNumDrafts({});
     }, "Settings saved — the scheduling engine applies them immediately");
     setBusy(false);
   };
@@ -40,8 +48,31 @@ export function SettingsPage() {
   if (error && !s) return <ErrorState message={error} onRetry={load} />;
   if (!s) return <Loading />;
 
-  const num = (key: keyof BusinessSettings) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setS({ ...s, [key]: Number(e.target.value) } as BusinessSettings);
+  // Number inputs keep the raw string in numDrafts so the field can be empty
+  // while typing (clearing no longer snaps to 0). On save, drafts are parsed
+  // and validated; invalid/empty values block the save with a message.
+  const num = (key: keyof BusinessSettings) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    setNumDrafts((d) => ({ ...d, [key]: raw }));
+    if (raw.trim() !== "" && !isNaN(Number(raw))) {
+      setS({ ...s, [key]: Number(raw) } as BusinessSettings);
+    }
+  };
+
+  const numValue = (key: keyof BusinessSettings) =>
+    numDrafts[key] ?? String(s[key] ?? "");
+
+  const collectSettings = (): BusinessSettings | { error: string } => {
+    const out = { ...s } as Record<string, unknown>;
+    for (const key of Object.keys(numDrafts)) {
+      const raw = numDrafts[key]!.trim();
+      if (raw === "") return { error: `Some number fields are empty — fill them in before saving.` };
+      const n = Number(raw);
+      if (isNaN(n)) return { error: `"${raw}" is not a valid number.` };
+      out[key] = n;
+    }
+    return out as unknown as BusinessSettings;
+  };
 
   const deadlineHM = `${String(Math.floor(s.offdayDeadline.time / 60)).padStart(2, "0")}:${String(s.offdayDeadline.time % 60).padStart(2, "0")}`;
 
@@ -76,18 +107,18 @@ export function SettingsPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Working-hour limits">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Max hours per day" hint="Hard rule 4"><Input type="number" min={1} max={24} value={s.maxHoursPerDay} onChange={num("maxHoursPerDay")} /></Field>
-            <Field label="Max hours per week" hint="Hard rule 5 (personal overrides win)"><Input type="number" min={1} max={80} value={s.maxHoursPerWeek} onChange={num("maxHoursPerWeek")} /></Field>
-            <Field label="Max spread-over hours" hint="Start-to-end incl. breaks (hard rule 4)"><Input type="number" min={1} max={24} value={s.maxSpreadOverHours} onChange={num("maxSpreadOverHours")} /></Field>
-            <Field label="Min rest gap between shifts (h)" hint="Across shops (hard rule 6)"><Input type="number" min={0} max={24} value={s.minRestGapHours} onChange={num("minRestGapHours")} /></Field>
-            <Field label="Required rest days per week" hint="Hard rule 7"><Input type="number" min={0} max={7} value={s.restDaysPerWeek} onChange={num("restDaysPerWeek")} /></Field>
+            <Field label="Max hours per day" hint="Hard rule 4"><Input type="number" min={1} max={24} value={numValue("maxHoursPerDay")} onChange={num("maxHoursPerDay")} /></Field>
+            <Field label="Max hours per week" hint="Hard rule 5 (personal overrides win)"><Input type="number" min={1} max={80} value={numValue("maxHoursPerWeek")} onChange={num("maxHoursPerWeek")} /></Field>
+            <Field label="Max spread-over hours" hint="Start-to-end incl. breaks (hard rule 4)"><Input type="number" min={1} max={24} value={numValue("maxSpreadOverHours")} onChange={num("maxSpreadOverHours")} /></Field>
+            <Field label="Min rest gap between shifts (h)" hint="Across shops (hard rule 6)"><Input type="number" min={0} max={24} value={numValue("minRestGapHours")} onChange={num("minRestGapHours")} /></Field>
+            <Field label="Required rest days per week" hint="Hard rule 7"><Input type="number" min={0} max={7} value={numValue("restDaysPerWeek")} onChange={num("restDaysPerWeek")} /></Field>
           </div>
         </Card>
 
         <Card title="Breaks">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Break required after (h) continuous work" hint="Hard rule 8"><Input type="number" min={1} max={12} value={s.breakRequiredAfterHours} onChange={num("breakRequiredAfterHours")} /></Field>
-            <Field label="Meal-break duration (minutes)" hint="Planned by the break scheduler"><Input type="number" min={0} max={120} value={s.mealBreakMinutes} onChange={num("mealBreakMinutes")} /></Field>
+            <Field label="Break required after (h) continuous work" hint="Hard rule 8"><Input type="number" min={1} max={12} value={numValue("breakRequiredAfterHours")} onChange={num("breakRequiredAfterHours")} /></Field>
+            <Field label="Meal-break duration (minutes)" hint="Planned by the break scheduler"><Input type="number" min={0} max={120} value={numValue("mealBreakMinutes")} onChange={num("mealBreakMinutes")} /></Field>
           </div>
           <p className="mt-3 rounded-lg bg-navy-50 px-3 py-2 text-xs text-navy-700">
             <strong>Note:</strong> break legality (inside the template's break window, no stretch beyond the limit above) is enforced by the engine — these values configure it, they are not owner-optional.
@@ -96,7 +127,7 @@ export function SettingsPage() {
 
         <Card title="Off-day requests">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Max off-day requests per staff per week"><Input type="number" min={0} max={7} value={s.offdayRequestsPerWeek} onChange={num("offdayRequestsPerWeek")} /></Field>
+            <Field label="Max off-day requests per staff per week"><Input type="number" min={0} max={7} value={numValue("offdayRequestsPerWeek")} onChange={num("offdayRequestsPerWeek")} /></Field>
             <Field label="Submission deadline — day of week"
               hint="Requests for next week must be submitted by this day">
               <Select value={s.offdayDeadline.weekday} onChange={(e) => setS({ ...s, offdayDeadline: { ...s.offdayDeadline, weekday: Number(e.target.value) } })}>
