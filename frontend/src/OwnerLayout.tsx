@@ -92,16 +92,16 @@ export default function OwnerLayout() {
     return (
       <div className="page-fade flex h-screen flex-col overflow-hidden bg-white">
         {/* AI-mode top bar: identity + logout only (no nav chrome) */}
-        <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <CalendarDays size={22} className="shrink-0 text-sky-500" />
+        <header className="flex shrink-0 items-center justify-between bg-navy-800 px-4 py-3">
+          <div className="flex items-center gap-2 px-1">
+            <CalendarDays size={22} className="shrink-0 text-sky-300" />
             <div className="min-w-0">
-              <div className="truncate text-sm font-bold text-navy-800">ShiftCover</div>
-              <div className="truncate text-[11px] text-slate-500">{business?.name ?? ""}</div>
+              <div className="truncate text-sm font-bold text-white">ShiftCover</div>
+              <div className="truncate text-[11px] text-navy-200">{business?.name ?? ""}</div>
             </div>
           </div>
           <button onClick={doLogout} title="Log out"
-            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700">
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-navy-100 transition-colors hover:bg-navy-700 hover:text-white">
             <LogOut size={14} /> Log out
           </button>
         </header>
