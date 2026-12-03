@@ -23,7 +23,7 @@ beforeAll(async () => {
   rmSync(dbPath, { force: true });
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
-    env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath },
+    env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, SEED_DEMO_BUSINESS: "1" },
     shell: true,
     stdio: "ignore",
   });
@@ -44,10 +44,10 @@ describe("candidates endpoint (ported from Lityang's serve.ts)", () => {
   let token: string;
 
   beforeAll(async () => {
-    const reg = await api("POST", "/api/auth/register", {
-      body: { name: "C Owner", email: `cand-${PORT}@t.local`, password: "password123", businessName: "C Biz", demo: true },
+    const reg = await api("POST", "/api/auth/login", {
+      body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" },
     });
-    if (reg.status !== 200) throw new Error(`register failed: ${reg.status} ${JSON.stringify(reg.body)}`);
+    if (reg.status !== 200) throw new Error(`demo login failed: ${reg.status} ${JSON.stringify(reg.body)}`);
     token = reg.body.token;
     await api("POST", "/api/roster/generate", { token });
   });
@@ -88,3 +88,4 @@ describe("candidates endpoint (ported from Lityang's serve.ts)", () => {
     expect((await api("POST", "/api/roster/candidates", { token, body: { date: "2027-06-01", shopId: "shop-a", start: 540, end: 930 } })).status).toBe(422);
   });
 });
+

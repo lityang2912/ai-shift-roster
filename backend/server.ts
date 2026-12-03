@@ -34,6 +34,22 @@ import type { ApiContext } from "./src/api";
 const PORT = Number(process.env.PORT ?? 4000);
 const store = new InMemoryStore();
 
+// SEED_DEMO_BUSINESS=1 bootstraps a demo owner + demo business with sample
+// data at startup (for tests/evaluation). Replaces the removed self-service
+// registration endpoint: accounts are provisioned, never self-created.
+if (process.env.SEED_DEMO_BUSINESS === "1") {
+  const { createRosterState } = await import("./src/chat/rosterStore");
+  const { cloneRosterState } = await import("./src/store");
+  const demoRoster = cloneRosterState(createRosterState(42));
+  const business = store.createBusiness("Demo Business", demoRoster, structuredClone(demoRoster.business));
+  const owner = store.createUser({
+    businessId: business.id, role: "owner", name: "Demo Owner",
+    email: "demo@shiftcover-test.local", password: "DemoOwner123",
+  });
+  store.createSession(owner);
+  console.log(`  seeded demo business: ${business.id} (owner: demo@shiftcover-test.local / DemoOwner123)`);
+}
+
 type AnyRoute = { method: string; pattern: RegExp; roles?: RouteDef["roles"]; handler: (ctx: ApiContext, body: any, params: URLSearchParams, ids: string[]) => unknown };
 
 const routeTable: AnyRoute[] = [...allRoutes, ...chatRoutes] as AnyRoute[];

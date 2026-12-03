@@ -35,7 +35,7 @@ async function api(method: string, p: string, opts: { token?: string; body?: any
 beforeAll(async () => {
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
-    env: { ...process.env, PORT: String(PORT) },
+    env: { ...process.env, PORT: String(PORT), SEED_DEMO_BUSINESS: "1" },
     shell: true, // required on Windows (npx is a .cmd shim)
     stdio: "ignore",
   });
@@ -48,8 +48,8 @@ beforeAll(async () => {
     await new Promise((r) => setTimeout(r, 500));
   }
 
-  const owner = await api("POST", "/api/auth/register", {
-    body: { name: "F9 Owner", email: `f9-${PORT}@t.local`, password: "password123", businessName: "F9 Biz", demo: true },
+  const owner = await api("POST", "/api/auth/login", {
+    body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" },
   });
   ownerTok = owner.body.token;
   const branches = (await api("GET", "/api/branches", { token: ownerTok })).body.branches as any[];
@@ -146,3 +146,5 @@ function nextMonday(): string {
   d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
   return d.toISOString().slice(0, 10);
 }
+
+

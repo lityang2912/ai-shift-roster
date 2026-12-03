@@ -3,7 +3,7 @@
 // with each plausible email is wrong. Simplest: the seed script wrote the email
 // with Date.now(); read it from the persisted DB via the store (no API for
 // listing users). Just create a SECOND deterministic test owner for the team.
-const BASE = "https://antivirus-criticism-whale-parents.trycloudflare.com";
+const BASE = "http://localhost:4000";
 const j = async (m, p, b, tok) => {
   const r = await fetch(BASE + p, { method: m, headers: { ...(b ? { "Content-Type": "application/json" } : {}), ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: b ? JSON.stringify(b) : undefined });
   return { status: r.status, body: await r.json().catch(() => null) };
@@ -28,3 +28,4 @@ if (shopId) {
 } else {
   console.log("no branches (fresh business) — demo owner can set up via UI");
 }
+
