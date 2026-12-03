@@ -15,6 +15,9 @@ import { buildContext, checkAssignment } from "./rules";
 import { whatsappRoster } from "./chat/whatsapp";
 import { datesOfWeek, minutesToHHMM, mondayOf, weekdayOf } from "./time";
 import type { OffDayRequest, Shop, ShiftTemplate, Staff } from "./types";
+import { LEAVE_REASONS, type LeaveReason } from "./types";
+import fs from "node:fs";
+import path from "node:path";
 import {
   cloneRosterState,
   hashPassword,
@@ -38,6 +41,21 @@ import {
 
 type Json = unknown;
 type Handler = (ctx: ApiContext, body: any, params: URLSearchParams, pathIds: string[]) => Promise<Json> | Json;
+
+// F9 attachments: private on-disk store (gitignored data/). Supabase Storage's
+// private bucket replaces this at deploy time; the API shape stays identical.
+const ATTACHMENT_DIR = path.resolve(import.meta.dirname ?? ".", "data", "attachments");
+function extFor(mimeType: string): string {
+  return mimeType === "application/pdf" ? ".pdf" : mimeType === "image/png" ? ".png" : ".jpg";
+}
+function requireReason(v: unknown): LeaveReason {
+  if (typeof v !== "string" || !LEAVE_REASONS.includes(v as LeaveReason)) {
+    throw new ApiError(422, `reason must be one of: ${LEAVE_REASONS.join(", ")}`);
+  }
+  return v as LeaveReason;
+}
+/** One-time download tokens (short-lived, owner-requested) — stands in for signed URLs. */
+const attachmentTokens = new Map<string, { businessId: string; storagePath: string; fileName: string; expiresAt: number }>();
 
 export interface RouteDef {
   method: string;
@@ -652,7 +670,9 @@ export const routes: RouteDef[] = [
         weekStart,
         date,
         note: optionalString(body, "note"),
+        reason: body.reason !== undefined ? requireReason(body.reason) : undefined,
         status: "requested",
+        attachments: [],
       };
       b.roster.offDayRequests.push(request);
       for (const u of ctx.store.users.values()) {
@@ -661,6 +681,70 @@ export const routes: RouteDef[] = [
         }
       }
       return { request };
+    },
+  },
+  {
+    // F9: staff uploads proof (MC/letter) to their own pending request.
+    // Body: { fileName, mimeType, base64 }. Max 3 files × 5 MB, jpg/png/pdf only.
+    // Stored on disk under data/attachments (never in git); Supabase Storage's
+    // private bucket replaces this path at deploy time without API changes.
+    method: "POST", pattern: /^\/api\/offdays\/([^/]+)\/attachments$/, roles: "staff", handler: (ctx, body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const req = b.roster.offDayRequests.find((r) => r.id === ids[0]);
+      if (!req) throw new ApiError(404, "Off-day request not found");
+      if (req.staffId !== ctx.user.staffId) throw new ApiError(403, "Not your request");
+      if (req.status !== "requested") throw new ApiError(409, "Can only attach files while pending");
+
+      const fileName = requireString(body, "fileName", { max: 120 });
+      const mimeType = requireString(body, "mimeType", { max: 60 });
+      const base64 = requireString(body, "base64", { max: 7_000_000 });
+      if (!["image/jpeg", "image/jpg", "image/png", "application/pdf"].includes(mimeType)) {
+        throw new ApiError(422, "mimeType must be image/jpeg, image/png, or application/pdf");
+      }
+      const size = Math.floor(base64.length * 3 / 4);
+      if (size > 5 * 1024 * 1024) throw new ApiError(413, "File too large (max 5 MB)");
+      if ((req.attachments?.length ?? 0) >= 3) throw new ApiError(409, "Max 3 files per request");
+
+      const storagePath = path.join(b.id, `${req.id}-${ctx.store.newId("att")}${extFor(mimeType)}`);
+      const abs = path.join(ATTACHMENT_DIR, storagePath);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, Buffer.from(base64, "base64"));
+
+      const att = { id: ctx.store.newId("f"), fileName, mimeType, size, storagePath, uploadedAt: new Date().toISOString() };
+      (req.attachments ??= []).push(att);
+      for (const u of ctx.store.users.values()) {
+        if (u.businessId === b.id && u.role === "owner") {
+          ctx.store.notify(b, { userId: u.id, type: "proof_added", message: `${ctx.user.name} added proof "${fileName}" to ${req.date} request.` });
+        }
+      }
+      return { attachment: att, request: req };
+    },
+  },
+  {
+    // F9: ONLY the owner downloads attachments (spec: never shown to other
+    // staff, never in pictures, never sent to the AI). The short-lived token
+    // mirrors a signed URL; at deploy time this becomes Supabase Storage's
+    // createSignedUrl without frontend changes.
+    method: "GET", pattern: /^\/api\/attachments\/([^/]+)\/token$/, roles: "owner", handler: (ctx, _body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const found = b.roster.offDayRequests.flatMap((r) => r.attachments ?? []).find((a) => a.id === ids[0]);
+      if (!found) throw new ApiError(404, "Attachment not found");
+      const token = ctx.store.newId("sig");
+      attachmentTokens.set(token, { businessId: b.id, storagePath: found.storagePath, fileName: found.fileName, expiresAt: Date.now() + 60_000 });
+      return { url: `/api/attachments/${token}`, expiresInSec: 60, fileName: found.fileName };
+    },
+  },
+  {
+    method: "GET", pattern: /^\/api\/attachments\/([a-zA-Z0-9-]+)$/, handler: (ctx, _body, _p, ids) => {
+      const entry = attachmentTokens.get(ids[0]!);
+      if (!entry || entry.expiresAt < Date.now()) {
+        attachmentTokens.delete(ids[0]!);
+        throw new ApiError(403, "Link expired — ask the owner to reopen the file");
+      }
+      const abs = path.join(ATTACHMENT_DIR, entry.storagePath);
+      if (!abs.startsWith(ATTACHMENT_DIR) || !fs.existsSync(abs)) throw new ApiError(404, "File missing");
+      const data = fs.readFileSync(abs);
+      return { __raw: data, __headers: { "Content-Type": entry.fileName.endsWith(".pdf") ? "application/pdf" : "image/png", "Content-Disposition": `inline; filename="${entry.fileName}"` } };
     },
   },
   {

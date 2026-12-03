@@ -83,16 +83,34 @@ export interface StaffAvailability {
 
 export type OffDayRequestStatus = "requested" | "given" | "not_given" | "cancelled";
 
+/** F9 leave reason categories. */
+export const LEAVE_REASONS = ["Sick/MC", "Emergency", "Annual leave", "Family", "Transport", "Other"] as const;
+export type LeaveReason = (typeof LEAVE_REASONS)[number];
+
+export interface LeaveAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string; // jpg/png/pdf only
+  size: number; // bytes, max 5 MB
+  /** Relative path under data/attachments (private; served to the owner only via signed short-lived token). */
+  storagePath: string;
+  uploadedAt: string;
+}
+
 export interface OffDayRequest {
   id: string;
   staffId: StaffId;
   weekStart: string; // ISO Monday
   date: string; // ISO date requested off
   note?: string;
+  /** F9 reason category (Sick/MC, Emergency, …). */
+  reason?: LeaveReason;
   status: OffDayRequestStatus;
   notGivenReason?: string;
   /** V11: when not given, the engine-proposed alternative off day (or null). */
   alternativeDate?: string | null;
+  /** F9: MC/letter files. Private: only the owner can fetch them. */
+  attachments?: LeaveAttachment[];
 }
 
 export type EntryStatus = "normal" | "on_leave" | "replacement";
