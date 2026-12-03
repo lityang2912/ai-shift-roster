@@ -274,7 +274,6 @@ const DEL = <T,>(p: string) => request<T>("DELETE", p);
 
 export const api = {
   // auth
-  register: (b: { name: string; email: string; password: string; businessName: string; demo?: boolean }) => POST<AuthResponse>("/api/auth/register", b),
   loginOwner: (email: string, password: string) => POST<AuthResponse>("/api/auth/login", { email, password }),
   loginStaff: (businessId: string, username: string, password: string) => POST<AuthResponse>("/api/auth/login", { businessId, username, password }),
   me: () => GET<{ user: UserInfo; business: { id: string; name: string; weekStart: string } }>("/api/auth/me"),
