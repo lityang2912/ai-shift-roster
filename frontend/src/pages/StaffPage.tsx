@@ -156,6 +156,7 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
   const [account, setAccount] = useState({ create: false, username: "", email: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [availability, setAvailability] = useState<{ weekday: string; from: string; to: string }[]>([]);
   const toast = useToast();
 
   const [lastKey, setLastKey] = useState("");
@@ -169,8 +170,14 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
         allowedShopIds: staff.allowedShopIds, fixedOffDay: staff.fixedOffDay?.toString() ?? "",
         maxHoursPerWeek: staff.maxHoursPerWeek?.toString() ?? "",
       });
+      setAvailability(
+        staff.availability
+          .filter((a) => a.weekday !== undefined)
+          .map((a) => ({ weekday: String(a.weekday), from: hhmm(a.from), to: hhmm(a.to) })),
+      );
     } else {
       setForm({ name: "", phone: "", type: "full_time", homeShopId: branches[0]?.id ?? "", allowedShopIds: [], fixedOffDay: "", maxHoursPerWeek: "" });
+      setAvailability([]);
       setAccount({ create: false, username: "", email: "" });
     }
   }
@@ -189,6 +196,14 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
         allowedShopIds: form.allowedShopIds.length > 0 ? form.allowedShopIds : [form.homeShopId],
         fixedOffDay: form.fixedOffDay === "" ? null : Number(form.fixedOffDay),
         maxHoursPerWeek: form.maxHoursPerWeek === "" ? undefined : Number(form.maxHoursPerWeek),
+        // Availability windows: recurring weekday unavailability (from/to as minutes).
+        availability: availability
+          .filter((a) => a.weekday !== "" && a.from !== "" && a.to !== "")
+          .map((a) => ({
+            weekday: Number(a.weekday),
+            from: Number(a.from.split(":")[0]) * 60 + Number(a.from.split(":")[1]),
+            to: Number(a.to.split(":")[0]) * 60 + Number(a.to.split(":")[1]),
+          })),
       };
       if (!isEdit && account.create) body.account = { username: account.username, email: account.email || undefined };
       if (isEdit) {
@@ -237,6 +252,33 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
         <Field label="Weekly hour limit" hint="Blank = business default (from Settings)">
           <Input type="number" min={1} max={80} value={form.maxHoursPerWeek} onChange={(e) => setForm({ ...form, maxHoursPerWeek: e.target.value })} />
         </Field>
+        {/* Availability editor: recurring weekday unavailable windows (engine-enforced) */}
+        <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-medium text-navy-700">Unavailable times</p>
+            <Button variant="ghost" onClick={() => setAvailability([...availability, { weekday: "1", from: "09:00", to: "12:00" }])}>
+              + Add window
+            </Button>
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-400">The engine never schedules this staff member during these windows (hard rule 3).</p>
+          {availability.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-400">No unavailable windows — fully schedulable.</p>
+          ) : (
+            <div className="mt-2 space-y-1.5">
+              {availability.map((a, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <Select value={a.weekday} onChange={(e) => setAvailability(availability.map((x, j) => j === i ? { ...x, weekday: e.target.value } : x))} className="w-28">
+                    {WEEKDAYS.map((d, di) => <option key={di} value={di}>{d}</option>)}
+                  </Select>
+                  <Input type="time" value={a.from} onChange={(e) => setAvailability(availability.map((x, j) => j === i ? { ...x, from: e.target.value } : x))} className="w-28" />
+                  <span className="text-xs text-slate-400">to</span>
+                  <Input type="time" value={a.to} onChange={(e) => setAvailability(availability.map((x, j) => j === i ? { ...x, to: e.target.value } : x))} className="w-28" />
+                  <Button variant="ghost" onClick={() => setAvailability(availability.filter((_, j) => j !== i))}>✕</Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         {!isEdit && (
           <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
             <label className="flex items-center gap-2 text-sm font-medium text-navy-700">

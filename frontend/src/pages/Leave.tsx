@@ -36,6 +36,17 @@ export function LeavePage() {
 
   const staffName = (id: string) => staff.find((s) => s.id === id)?.name ?? id;
 
+  // F9: view a staff-uploaded proof — fetch a short-lived token, then open the
+  // file in a new tab. Owner-only by API; the token expires in 60 seconds.
+  const viewProof = async (attachmentId: string) => {
+    try {
+      const t = await api.attachmentToken(attachmentId);
+      window.open(t.url, "_blank", "noopener");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : "Could not open proof file");
+    }
+  };
+
   // Engine allocation (V11: no owner approval gate — the engine decides).
   const allocate = async (req: OffDayRequest) => {
     setAllocatingId(req.id);
@@ -111,7 +122,17 @@ export function LeavePage() {
                 <div>
                   <span className="font-medium text-navy-700">{staffName(r.staffId)}</span>
                   <span className="ml-2 text-slate-500">{dayName(r.date)} {r.date}</span>
+                  {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
                   {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
+                  {!!r.attachments?.length && (
+                    <span className="ml-2 flex items-center gap-1 text-xs">
+                      {r.attachments.map((a) => (
+                        <button key={a.id} onClick={() => viewProof(a.id)} className="inline-flex items-center gap-1 rounded border border-navy-200 bg-navy-50 px-1.5 py-0.5 text-navy-700 hover:bg-navy-100">
+                          📎 {a.fileName}
+                        </button>
+                      ))}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   {r.status === "requested" && <Badge tone="amber">pending allocation</Badge>}

@@ -124,6 +124,8 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
   const [colour, setColour] = useState("#1f3f63");
   const [openTime, setOpenTime] = useState("09:00");
   const [closeTime, setCloseTime] = useState("22:00");
+  // Per-day overrides: weekday → {open, close} as HH:MM; a day absent here uses the default.
+  const [dayOverrides, setDayOverrides] = useState<Record<number, { open: string; close: string }>>({});
   const [minPeople, setMinPeople] = useState("1");
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -137,14 +139,26 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
       setOpenTime(MIN_TO_HM(branch.openingHours[1]?.open ?? 540));
       setCloseTime(MIN_TO_HM(branch.openingHours[1]?.close ?? 1320));
       setMinPeople(String(branch.minPeopleInShop));
-    } else { setName(""); setColour("#1f3f63"); setOpenTime("09:00"); setCloseTime("22:00"); setMinPeople("1"); }
+      // Load per-day overrides that differ from the default.
+      const overrides: Record<number, { open: string; close: string }> = {};
+      for (let d = 0; d < 7; d++) {
+        const day = branch.openingHours[d];
+        if (day && (day.open !== (branch.openingHours[1]?.open ?? 540) || day.close !== (branch.openingHours[1]?.close ?? 1320))) {
+          overrides[d] = { open: MIN_TO_HM(day.open), close: MIN_TO_HM(day.close) };
+        }
+      }
+      setDayOverrides(overrides);
+    } else { setName(""); setColour("#1f3f63"); setOpenTime("09:00"); setCloseTime("22:00"); setMinPeople("1"); setDayOverrides({}); }
   }
 
   const submit = async () => {
     setBusy(true);
     try {
       const openingHours: Record<string, { open: number; close: number }> = {};
-      for (let d = 0; d < 7; d++) openingHours[d] = { open: HM_TO_MIN(openTime), close: HM_TO_MIN(closeTime) };
+      for (let d = 0; d < 7; d++) {
+        const ov = dayOverrides[d];
+        openingHours[d] = ov ? { open: HM_TO_MIN(ov.open), close: HM_TO_MIN(ov.close) } : { open: HM_TO_MIN(openTime), close: HM_TO_MIN(closeTime) };
+      }
       const body = { name, colour, minPeopleInShop: Number(minPeople) || 1, openingHours };
       if (isEdit) await api.updateBranch(branch!.id, body);
       else await api.createBranch(body);
@@ -162,8 +176,40 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
           <input type="color" value={colour} onChange={(e) => setColour(e.target.value)} className="h-9 w-20 cursor-pointer rounded border border-slate-300" />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Opening time"><Input type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} /></Field>
-          <Field label="Closing time"><Input type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} /></Field>
+          <Field label="Opening time (default)"><Input type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} /></Field>
+          <Field label="Closing time (default)"><Input type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} /></Field>
+        </div>
+        {/* Per-day overrides: any weekday set here ignores the default hours */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <p className="text-sm font-medium text-navy-700">Per-day overrides (optional)</p>
+          <p className="mt-0.5 text-[11px] text-slate-400">Days left blank use the default hours above.</p>
+          <div className="mt-2 space-y-1.5">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((dName, d) => {
+              const ov = dayOverrides[d];
+              return (
+                <div key={d} className="flex items-center gap-2 text-xs">
+                  <span className="w-10 font-medium text-navy-700">{dName}</span>
+                  {ov ? (
+                    <>
+                      <Input type="time" value={ov.open}
+                        onChange={(e) => setDayOverrides({ ...dayOverrides, [d]: { ...ov, open: e.target.value } })} className="w-24" />
+                      <span className="text-slate-400">to</span>
+                      <Input type="time" value={ov.close}
+                        onChange={(e) => setDayOverrides({ ...dayOverrides, [d]: { ...ov, close: e.target.value } })} className="w-24" />
+                      <Button variant="ghost" onClick={() => setDayOverrides({ ...dayOverrides, [d]: undefined as never })}>✕</Button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-slate-400">default {openTime}–{closeTime}</span>
+                      <Button variant="ghost" onClick={() => setDayOverrides({ ...dayOverrides, [d]: { open: openTime, close: closeTime } })}>
+                        Override
+                      </Button>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
         <Field label="Minimum people in shop" hint="Coverage below this is flagged red on the timeline">
           <Input type="number" min={0} max={20} value={minPeople} onChange={(e) => setMinPeople(e.target.value)} />

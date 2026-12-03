@@ -64,15 +64,27 @@ export interface Warning {
   slot?: string;
 }
 
+export const LEAVE_REASONS = ["Sick/MC", "Emergency", "Annual leave", "Family", "Transport", "Other"] as const;
+
+export interface LeaveAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  uploadedAt: string;
+}
+
 export interface OffDayRequest {
   id: string;
   staffId: string;
   weekStart: string;
   date: string;
   note?: string;
+  reason?: string;
   status: "requested" | "given" | "not_given" | "cancelled";
   notGivenReason?: string;
   alternativeDate?: string | null;
+  attachments?: LeaveAttachment[];
 }
 
 export interface ReplacementRequest {
@@ -329,6 +341,11 @@ export const api = {
   respondReplacement: (id: string, action: "accept" | "decline") => PATCH<{ request: ReplacementRequest; entry?: RosterEntry }>(`/api/staff-portal/replacements/${id}`, { action }),
   portalAttendance: () => GET<{ records: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[] }>("/api/staff-portal/attendance"),
   portalOffdays: () => GET<{ requests: OffDayRequest[] }>("/api/staff-portal/offdays"),
+  portalRequestOffday: (date: string, reason: string, note?: string) => POST<{ request: OffDayRequest }>("/api/offdays", { date, reason, note }),
+  portalCancelOffday: (id: string) => PATCH<{ request: OffDayRequest }>(`/api/staff-portal/offdays/${id}/cancel`),
+  uploadOffdayAttachment: (requestId: string, f: { fileName: string; mimeType: string; base64: string }) =>
+    POST<{ attachment: LeaveAttachment; request: OffDayRequest }>(`/api/offdays/${requestId}/attachments`, f),
+  attachmentToken: (id: string) => GET<{ url: string; expiresInSec: number; fileName: string }>(`/api/attachments/${id}/token`),
 };
 
 

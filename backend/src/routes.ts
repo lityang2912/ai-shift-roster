@@ -1005,6 +1005,24 @@ export const replacementRoutes: RouteDef[] = [
     },
   },
   {
+    // Staff cancels their OWN pending off-day request (before allocation).
+    method: "PATCH", pattern: /^\/api\/staff-portal\/offdays\/([^/]+)\/cancel$/, roles: "staff", handler: (ctx, _body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const req = b.roster.offDayRequests.find((r) => r.id === ids[0]);
+      if (!req || req.staffId !== staffId) throw new ApiError(404, "Off-day request not found");
+      if (req.status !== "requested") throw new ApiError(409, `Request already ${req.status}`);
+      req.status = "cancelled";
+      ctx.store.notify(b, { userId: null, staffId, type: "info", message: `${ctx.user.name} cancelled their off-day request for ${req.date}.` });
+      for (const u of ctx.store.users.values()) {
+        if (u.businessId === b.id && u.role === "owner") {
+          ctx.store.notify(b, { userId: u.id, type: "info", message: `${ctx.user.name} cancelled their off-day request for ${req.date}.` });
+        }
+      }
+      return { request: req };
+    },
+  },
+  {
     method: "GET", pattern: /^\/api\/staff-portal\/replacements$/, roles: "staff", handler: (ctx) => {
       const b = findBusiness(ctx.store, ctx.businessId);
       const { staffId } = requireStaffUser(ctx);
