@@ -313,7 +313,10 @@ export function generateRoster(input: GenerateInput): GenerateResult {
   for (const shop of input.shops) {
     for (const date of dates) {
       const dayEntries = entries.filter((e) => e.shopId === shop.id && e.date === date);
-      const { warnings: w } = planBreaks(dayEntries, templatesById, input.business, shop.minPeopleInShop);
+      // Stagger breaks across days: pass the date index so solo shops rotate
+      // their break time (13:00 → 14:00 → 15:00 → …) instead of always earliest.
+      const dayIndex = dates.indexOf(date);
+      const { warnings: w } = planBreaks(dayEntries, templatesById, input.business, shop.minPeopleInShop, dayIndex);
       breakWarnings.push(...w);
       breakWarnings.push(...checkCoverage(dayEntries, date, shop.name, shop.minPeopleInShop));
     }

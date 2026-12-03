@@ -6,18 +6,19 @@ import type { BusinessRules, OffDayRequest, Shop, ShiftTemplate, Staff } from ".
 export const SAMPLE_WEEK_START = "2026-12-07"; // Monday
 
 export const sampleBusinessRules: BusinessRules = {
-  maxHoursPerDay: 8,
+  maxHoursPerDay: 9, // 10am–7pm shift is 9 h (exceeds the Act's 8 h default — owner accepted)
   maxHoursPerWeek: 45,
   maxSpreadOverHours: 10,
   breakRequiredAfterHours: 5,
-  mealBreakMinutes: 30,
+  mealBreakMinutes: 60, // 1-hour meal break, staggered by the planner
   minRestGapHours: 10,
   restDaysPerWeek: 1,
   offdayRequestsPerWeek: 1,
   offdayDeadline: { weekday: 4, time: 23 * 60 + 59 }, // Thu 23:59
 };
 
-const opening = (open = 540, close = 1320) => ({ open, close });
+const openingAB = { open: 600, close: 1140 }; // 10:00–19:00
+const openingC = { open: 1140, close: 1380 }; // 19:00–23:00
 
 export const sampleShops: Shop[] = [
   {
@@ -25,8 +26,8 @@ export const sampleShops: Shop[] = [
     name: "Shop A",
     colour: "#2563eb",
     openingHours: {
-      0: opening(), 1: opening(), 2: opening(), 3: opening(),
-      4: opening(), 5: opening(), 6: opening(),
+      0: { ...openingAB }, 1: { ...openingAB }, 2: { ...openingAB }, 3: { ...openingAB },
+      4: { ...openingAB }, 5: { ...openingAB }, 6: { ...openingAB },
     },
     minPeopleInShop: 1,
   },
@@ -35,8 +36,8 @@ export const sampleShops: Shop[] = [
     name: "Shop B",
     colour: "#16a34a",
     openingHours: {
-      0: opening(), 1: opening(), 2: opening(), 3: opening(),
-      4: opening(), 5: opening(), 6: opening(),
+      0: { ...openingAB }, 1: { ...openingAB }, 2: { ...openingAB }, 3: { ...openingAB },
+      4: { ...openingAB }, 5: { ...openingAB }, 6: { ...openingAB },
     },
     minPeopleInShop: 1,
   },
@@ -45,44 +46,32 @@ export const sampleShops: Shop[] = [
     name: "Shop C",
     colour: "#d97706",
     openingHours: {
-      0: opening(), 1: opening(), 2: opening(), 3: opening(),
-      4: opening(), 5: opening(), 6: opening(),
+      0: { ...openingAB }, 1: { ...openingAB }, 2: { ...openingAB }, 3: { ...openingAB },
+      4: { ...openingAB }, 5: { ...openingAB }, 6: { ...openingAB },
     },
     minPeopleInShop: 1,
   },
 ];
 
-// Morning 9:00–15:30 (lunch window 12:00–14:00) · Evening 15:30–22:00 (dinner 16:00–18:00).
-// Shop A needs 2 per shift on weekdays / 3 on weekends; Shop B and C need 2 every day.
-const makeTemplate = (shopId: string, prefix: string, weekendNeeded: number): ShiftTemplate[] => [
-  {
-    id: `${prefix}-morning`,
-    shopId,
-    name: "Morning",
-    start: 540, // 9:00
-    end: 930, // 15:30
-    breakName: "Lunch",
-    breakWindowStart: 720, // 12:00
-    breakWindowEnd: 840, // 14:00
-    staffNeeded: { 0: weekendNeeded, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: weekendNeeded },
-  },
-  {
-    id: `${prefix}-evening`,
-    shopId,
-    name: "Evening",
-    start: 930, // 15:30
-    end: 1320, // 22:00
-    breakName: "Dinner",
-    breakWindowStart: 960, // 16:00
-    breakWindowEnd: 1080, // 18:00
-    staffNeeded: { 0: weekendNeeded, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: weekendNeeded },
-  },
-];
+// One shift per shop per day, one person only:
+//   Shop A & B: 10:00–19:00 (9 h shift, meal break window 13:00–15:00)
+//   Shop C:     19:00–23:00 (4 h, no break needed — under the 5 h break threshold)
+const makeTemplate = (shopId: string, prefix: string): ShiftTemplate => ({
+  id: `${prefix}-full`,
+  shopId,
+  name: "Full day",
+  start: shopId === "shop-c" ? 1140 : 600,
+  end: shopId === "shop-c" ? 1380 : 1140,
+  breakName: "Meal",
+  breakWindowStart: shopId === "shop-c" ? 1140 : 780, // A/B: 13:00–16:00 window; C needs no break
+  breakWindowEnd: shopId === "shop-c" ? 1200 : 960,
+  staffNeeded: { 0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1 },
+});
 
 export const sampleShiftTemplates: ShiftTemplate[] = [
-  ...makeTemplate("shop-a", "a", 2),
-  ...makeTemplate("shop-b", "b", 2),
-  ...makeTemplate("shop-c", "c", 2),
+  makeTemplate("shop-a", "a"),
+  makeTemplate("shop-b", "b"),
+  makeTemplate("shop-c", "c"),
 ];
 
 interface StaffSeed {

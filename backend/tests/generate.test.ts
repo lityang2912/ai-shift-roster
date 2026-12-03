@@ -159,6 +159,8 @@ describe("break rule 8 example from the spec", () => {
   it("rejects a break starting 18:00 (last stretch would be 4.5h→ actually start too late is fine but window edge)", () => {
     // 18:00 start leaves 22:00-18:30 = 3.5h after, but first stretch 15:30-18:00 = 2.5h... wait:
     // 15:30→18:00 is 2.5 h (ok) and 18:30→22:00 is 3.5 h (ok), so it IS legal — but 18:00+30=18:30 ≤ window end 18:00? No, 18:30 > 18:00 → outside window.
-    expect(legalBreakStarts(930, 1320, 960, 1080, rules)).toEqual([990, 1020, 1050]); // 16:30, 17:00, 17:30
+    // With the 60-minute meal break: window 960–1080 only fits starts ≤ 1020,
+    // and the after-break stretch (1320 − (start+60)) must be ≤ 300 → start ≥ 960.
+    expect(legalBreakStarts(930, 1320, 960, 1080, rules)).toEqual([960, 990, 1020]); // 16:00, 16:30, 17:00
   });
 });

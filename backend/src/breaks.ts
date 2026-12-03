@@ -32,6 +32,7 @@ export function planBreaks(
   templates: Map<string, ShiftTemplate>,
   rules: BusinessRules,
   minPeopleInShop: number,
+  dayStagger = 0, // rotates the preferred break start across days (staggering)
 ): PlanBreaksResult {
   const warnings: Warning[] = [];
   if (shopDayEntries.length === 0) return { entries: shopDayEntries, warnings };
@@ -71,10 +72,14 @@ export function planBreaks(
 
     // For each candidate start, simulate the break and find the resulting
     // minimum "in shop" count over the break half-hours; prefer the option
-    // whose minimum is highest (keeps the shop covered), ties → earlier time.
-    let bestStart = starts[0]!;
+    // whose minimum is highest (keeps the shop covered), ties → staggered by
+    // day (each day prefers a different break time), then earliest within a day.
+    const ordered = starts.length > 0
+      ? Array.from({ length: starts.length }, (_, i) => starts[(i + dayStagger) % starts.length]!)
+      : [];
+    let bestStart = ordered[0]!;
     let bestMin = -1;
-    for (const start of starts) {
+    for (const start of ordered) {
       const end = start + rules.mealBreakMinutes;
       let minInShop = Infinity;
       for (let slot = start; slot < end; slot += 30) {
@@ -100,7 +105,9 @@ export function planBreaks(
         ),
       ),
     );
-    if (finalMin < minPeopleInShop) {
+    // Solo-shop tolerance: with only one worker, their break necessarily drops
+    // the in-shop count to 0 — accepted (shop briefly closed), not a warning.
+    if (finalMin < minPeopleInShop && shopDayEntries.length > 1) {
       warnings.push({
         code: "COVERAGE_BELOW_MIN",
         message: `${minutesToHHMM(bestStart)}–${minutesToHHMM(e.breakEnd)} on ${e.date}: only ${finalMin} in shop (min ${minPeopleInShop}).`,
@@ -127,6 +134,12 @@ export function checkCoverage(
   const warnings: Warning[] = [];
   const warned = new Set<string>();
 
+  // Solo-shop tolerance: with exactly one person scheduled, their meal break
+  // inevitably leaves the shop empty (nobody else can cover). Per team decision
+  // this is accepted — a solo shop is "briefly closed" during its worker's
+  // break, not under-covered. Multi-person shops are unaffected.
+  const soloShop = shopDayEntries.length === 1;
+
   for (let slot = dayStart; slot < dayEnd; slot += 30) {
     // Staff without a planned break count as working their whole shift.
     const working = shopDayEntries.filter(
@@ -134,7 +147,9 @@ export function checkCoverage(
         e.breakStart === undefined ||
         overlap(slot, slot + 30, e.start, e.breakStart) > 0 ||
         (e.breakEnd !== undefined && overlap(slot, slot + 30, e.breakEnd, e.end) > 0),
-    ).length;    if (working < minPeopleInShop) {
+    ).length;
+    if (soloShop && working === 0) continue; // solo worker on break: accepted
+    if (working < minPeopleInShop) {
       const label = `${minutesToHHMM(slot)}-${minutesToHHMM(slot + 30)}`;
       if (!warned.has(label)) {
         warned.add(label);

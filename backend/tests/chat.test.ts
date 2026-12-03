@@ -24,7 +24,7 @@ describe("resolveIntents", () => {
   it("rejects unknown shop/template ids on add", () => {
     const state = createRosterState();
     const { issues } = resolveIntents(state, [
-      { type: "add", shopId: "shop-z", shiftTemplateId: "a-morning", date: "2026-12-11" },
+      { type: "add", shopId: "shop-z", shiftTemplateId: "a-full", date: "2026-12-11" },
     ]);
     expect(issues).toHaveLength(1);
   });
@@ -53,7 +53,7 @@ describe("validateActions", () => {
   it("add without staffId is OK (unassigned → suggestions ranked)", () => {
     const state = createRosterState();
     const actions: ChatAction[] = [
-      { type: "add", shopId: "shop-a", shiftTemplateId: "a-morning", date: "2026-12-11" },
+      { type: "add", shopId: "shop-a", shiftTemplateId: "a-full", date: "2026-12-11" },
     ];
     const v = validateActions(state, actions);
     expect(v.status).toBe("ok");
@@ -129,9 +129,9 @@ describe("replacement ranking & selectedStaffId", () => {
 
   it("selectedStaffId fills the open add slot and passes rule validation", () => {
     const state = createRosterState();
-    // Monday morning has two staff (kumar+mei); removing one leaves the other
-    // plus shop-a exclusives as legal candidates — a realistic cover scenario.
-    const entry = state.entries.find((e) => e.date === "2026-12-07" && e.shopId === "shop-a" && e.staffId === "kumar")!;
+    // One staff per shop-day in the current config; removing them opens the slot
+    // and the ranking must propose a legal cover.
+    const entry = state.entries.find((e) => e.date === "2026-12-07" && e.shopId === "shop-a")!;
     const actions: ChatAction[] = [
       { type: "remove", entryId: entry.id },
       { type: "add", shopId: entry.shopId, shiftTemplateId: entry.shiftTemplateId, date: entry.date },
@@ -199,8 +199,8 @@ describe("apply_leave intent & break planning", () => {
 
   it("replacement entries get a planned legal break (never empty on a >5h shift)", () => {
     const state = createRosterState();
-    // Evening shifts are 6.5h → must have a break after apply.
-    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-a" && e.shiftTemplateId === "a-evening")!;
+    // Shop A's full-day shift is 9 h → the replacement must get a break.
+    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-a" && e.shiftTemplateId === "a-full")!;
     const actions: ChatAction[] = [
       { type: "remove", entryId: entry.id },
       { type: "add", shopId: entry.shopId, shiftTemplateId: entry.shiftTemplateId, date: entry.date },
@@ -211,20 +211,20 @@ describe("apply_leave intent & break planning", () => {
     };
     applyProposal(state, proposal);
     const replacement = state.entries.find(
-      (e) => e.id.startsWith("proposed-") && e.shiftTemplateId === "a-evening" && e.date === "2026-12-11",
+      (e) => e.id.startsWith("proposed-") && e.shiftTemplateId === "a-full" && e.date === "2026-12-11",
     )!;
+    // a-full (9 h) requires a break: 60 min inside the 13:00–16:00 window.
     expect(replacement.breakStart).toBeDefined();
     expect(replacement.breakEnd).toBeDefined();
-    // break must sit inside the template window 16:00-18:00 and be 30 min
-    expect(replacement.breakStart).toBeGreaterThanOrEqual(960);
-    expect(replacement.breakEnd).toBeLessThanOrEqual(1080);
-    expect(replacement.breakEnd! - replacement.breakStart!).toBe(30);
+    expect(replacement.breakStart).toBeGreaterThanOrEqual(780);
+    expect(replacement.breakEnd).toBeLessThanOrEqual(960);
+    expect(replacement.breakEnd! - replacement.breakStart!).toBe(60);
   });
 
   it("replacement inherits the removed shift's break time", () => {
     const state = createRosterState();
     const entry = state.entries.find(
-      (e) => e.date === "2026-12-11" && e.shiftTemplateId === "a-evening" && e.breakStart !== undefined,
+      (e) => e.date === "2026-12-11" && e.shiftTemplateId === "c-full" && e.breakStart !== undefined,
     )!;
     const originalBreak = entry.breakStart!;
     const actions: ChatAction[] = [
@@ -237,7 +237,7 @@ describe("apply_leave intent & break planning", () => {
     };
     applyProposal(state, proposal);
     const replacement = state.entries.find(
-      (e) => e.id.startsWith("proposed-") && e.shiftTemplateId === "a-evening" && e.date === "2026-12-11",
+      (e) => e.id.startsWith("proposed-") && e.shiftTemplateId === "c-full" && e.date === "2026-12-11",
     )!;
     expect(replacement.breakStart).toBe(originalBreak);
   });
@@ -246,7 +246,7 @@ describe("apply_leave intent & break planning", () => {
 describe("change remarks, audit log & 'can't work' filtering", () => {
   it("replacement gets a 🔄 change note naming the replaced staff", () => {
     const state = createRosterState();
-    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-a" && e.shiftTemplateId === "a-evening")!;
+    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-c" && e.shiftTemplateId === "c-full")!;
     const actions: ChatAction[] = [
       { type: "remove", entryId: entry.id },
       { type: "add", shopId: entry.shopId, shiftTemplateId: entry.shiftTemplateId, date: entry.date },
@@ -263,7 +263,10 @@ describe("change remarks, audit log & 'can't work' filtering", () => {
 
   it("swap stamps ⇄ notes on both entries", () => {
     const state = createRosterState();
-    const [a, b] = state.entries;
+    // Same shop, different days: a legal swap under the one-shift-per-shop config
+    // (cross-shop swaps can collide with allowedShopIds / rest-gap rules).
+    const a = state.entries.find((e) => e.shopId === "shop-a" && e.date === "2026-12-07")!;
+    const b = state.entries.find((e) => e.shopId === "shop-a" && e.date === "2026-12-08")!;
     const actions: ChatAction[] = [{ type: "swap", entryIdA: a!.id, entryIdB: b!.id }];
     const proposal = {
       id: "p-swapnote", createdAt: new Date().toISOString(), summary: "swap",
@@ -279,7 +282,7 @@ describe("change remarks, audit log & 'can't work' filtering", () => {
 
   it("apply_leave removes the staff from replacement ranking (can't-work bug)", () => {
     const state = createRosterState();
-    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-a" && e.shiftTemplateId === "a-evening")!;
+    const entry = state.entries.find((e) => e.date === "2026-12-11" && e.shopId === "shop-c" && e.shiftTemplateId === "c-full")!;
     const actions: ChatAction[] = [
       { type: "apply_leave", staffId: entry.staffId, date: entry.date, reason: "unavailable" },
       { type: "add", shopId: entry.shopId, shiftTemplateId: entry.shiftTemplateId, date: entry.date },

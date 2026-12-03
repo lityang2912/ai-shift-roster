@@ -79,13 +79,12 @@ beforeAll(async () => {
   staffC = { username: "repcand2", password: "StaffPass1!", token: b2.body.token };
   void staffB; void staffC;
 
-  // Move one of ali's next-Monday shifts to the target staff (draft edit, force ok)
-  const d = new Date();
-  d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
-  var monday = d.toISOString().slice(0, 10);
+  // Move one of ali's shifts to the target staff (draft edit). ali covers
+  // Fri 11 Dec (shop-a) in the current single-shift config.
+  var monday = "2026-12-11";
   const draft0 = await api("GET", "/api/roster/draft", { token: ownerTok });
   const aliShift = draft0.body.entries.find((e: any) => e.staffId === "ali" && e.date === monday);
-  expect(aliShift, "ali should have a shift next Monday in the seeded roster").toBeTruthy();
+  expect(aliShift, "ali should have a shift on 2026-12-11 in the seeded roster").toBeTruthy();
   const moved = await api("PATCH", `/api/roster/draft/entries/${aliShift.id}`, {
     token: ownerTok,
     body: { staffId: targetStaffId, pinned: true }, // pinned so regeneration keeps it; leave still opens it

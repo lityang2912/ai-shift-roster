@@ -223,7 +223,7 @@ describe("roster: generate, pin preservation, manual edit, draft/publish", () =>
     // invalid staff rejected
     expect((await api("PATCH", `/api/roster/draft/entries/${open.id}`, { token: ownerToken, body: { staffId: "ghost" } })).status).toBe(422);
     // add-entry validation
-    const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: "ali" } });
+    const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-full", date: draft.body.weekStart, staffId: "ali" } });
     expect([200, 409]).toContain(add.status); // 409 = hard-rule flagged, force available
     expect((await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "ghost", date: draft.body.weekStart } })).status).toBe(422);
   });
@@ -265,11 +265,11 @@ describe("off-day request → approval → replacement acceptance", () => {
     let benEntry = draft.body.entries.find((e: any) => e.staffId === staffStaffId);
     if (!benEntry) {
       const add = await api("POST", "/api/roster/draft/entries", {
-        token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: staffStaffId },
+        token: ownerToken, body: { shiftTemplateId: "a-full", date: draft.body.weekStart, staffId: staffStaffId },
       });
       if (add.status === 409) {
         const forced = await api("POST", "/api/roster/draft/entries", {
-          token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: staffStaffId, force: true },
+          token: ownerToken, body: { shiftTemplateId: "a-full", date: draft.body.weekStart, staffId: staffStaffId, force: true },
         });
         benEntry = forced.body.entry;
       } else {
@@ -374,7 +374,7 @@ describe("V11 additions", () => {
     const draft = await api("GET", "/api/roster/draft", { token: ownerToken });
     let benEntry = draft.body.entries.find((e: any) => e.staffId === benStaffId);
     if (!benEntry) {
-      const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: benStaffId, force: true } });
+      const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-full", date: draft.body.weekStart, staffId: benStaffId, force: true } });
       benEntry = add.body.entry;
     }
     const reqRes = await api("POST", "/api/offdays", { token: staffToken, body: { date: benEntry.date } });
