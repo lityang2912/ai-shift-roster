@@ -3,9 +3,9 @@ name: Backend tests
 on:
   push:
     branches: [main, adrian, lityang, yicheng]
-    paths: ["backend/**", ".github/workflows/backend.yml", ".gitignore"]
+    paths: ["backend/**", ".github/workflows/backend.yml"]
   pull_request:
-    paths: ["backend/**", ".github/workflows/backend.yml", ".gitignore"]
+    paths: ["backend/**", ".github/workflows/backend.yml"]
 
 jobs:
   test:
