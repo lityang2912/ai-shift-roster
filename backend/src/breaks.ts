@@ -105,17 +105,8 @@ export function planBreaks(
         ),
       ),
     );
-    // Solo-shop tolerance: with only one worker, their break necessarily drops
-    // the in-shop count to 0 — accepted (shop briefly closed), not a warning.
-    if (finalMin < minPeopleInShop && shopDayEntries.length > 1) {
-      warnings.push({
-        code: "COVERAGE_BELOW_MIN",
-        message: `${minutesToHHMM(bestStart)}–${minutesToHHMM(e.breakEnd)} on ${e.date}: only ${finalMin} in shop (min ${minPeopleInShop}).`,
-        shopId: e.shopId,
-        date: e.date,
-        slot: `${minutesToHHMM(bestStart)}-${minutesToHHMM(e.breakEnd)}`,
-      });
-    }
+    // Break dips are planned rest (see checkCoverage semantics): scheduled staff
+    // meets the floor, so no warning here either.
   }
 
   return { entries: shopDayEntries, warnings };
@@ -134,34 +125,30 @@ export function checkCoverage(
   const warnings: Warning[] = [];
   const warned = new Set<string>();
 
-  // Solo-shop tolerance: with exactly one person scheduled, their meal break
-  // inevitably leaves the shop empty (nobody else can cover). Per team decision
-  // this is accepted — a solo shop is "briefly closed" during its worker's
-  // break, not under-covered. Multi-person shops are unaffected.
-  const soloShop = shopDayEntries.length === 1;
+  // Coverage floor semantics: the floor compares against the number of staff
+  // SCHEDULED on shifts (shift roster), not those momentarily on break. A break
+  // is planned rest; dips during breaks are not coverage failures (they are the
+  // staggered rotation the planner arranged). Warnings fire only when fewer
+  // staff are scheduled than the floor — i.e. genuinely unfilled slots.
+  const scheduled = shopDayEntries.length;
 
   for (let slot = dayStart; slot < dayEnd; slot += 30) {
-    // Staff without a planned break count as working their whole shift.
-    const working = shopDayEntries.filter(
-      (e) =>
-        e.breakStart === undefined ||
-        overlap(slot, slot + 30, e.start, e.breakStart) > 0 ||
-        (e.breakEnd !== undefined && overlap(slot, slot + 30, e.breakEnd, e.end) > 0),
-    ).length;
-    if (soloShop && working === 0) continue; // solo worker on break: accepted
-    if (working < minPeopleInShop) {
-      const label = `${minutesToHHMM(slot)}-${minutesToHHMM(slot + 30)}`;
-      if (!warned.has(label)) {
-        warned.add(label);
+    if (scheduled < minPeopleInShop) {
+      const label0 = `${minutesToHHMM(slot)}-${minutesToHHMM(slot + 30)}`;
+      if (!warned.has(label0)) {
+        warned.add(label0);
         warnings.push({
           code: "COVERAGE_BELOW_MIN",
-          message: `Shop ${shopId} ${date} ${label}: only ${working} people.`,
+          message: `Shop ${shopId} ${date} ${label0}: only ${scheduled} scheduled (floor ${minPeopleInShop}) — unfilled slot.`,
           shopId,
           date,
-          slot: label,
+          slot: label0,
         });
       }
+      continue;
     }
+    // Scheduled staff meets the floor; someone may be on break (planned rest) —
+    // no warning for that. The old per-slot working-count check is retired.
   }
   return warnings;
 }

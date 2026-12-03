@@ -422,6 +422,16 @@ export const routes: RouteDef[] = [
           const v = body.staffNeeded[wd] ?? body.staffNeeded[String(wd)];
           if (v !== undefined) t.staffNeeded[wd as 0] = Math.max(0, Number(v));
         }
+        // Keep the shop's coverage floor in sync with staffing: the floor is the
+        // max staff needed across the shop's templates, so coverage warnings fire
+        // only on REAL gaps (unfilled slots), never on scheduled breaks. The
+        // owner can still raise it afterwards for a stricter floor.
+        const maxNeeded = Math.max(
+          0,
+          ...b.roster.shiftTemplates.filter((x) => x.shopId === t.shopId).map((x) => Math.max(...Object.values(x.staffNeeded))),
+        );
+        const shop = b.roster.shops.find((x) => x.id === t.shopId);
+        if (shop) shop.minPeopleInShop = Math.max(shop.minPeopleInShop, maxNeeded);
       }
       return { template: t };
     },
