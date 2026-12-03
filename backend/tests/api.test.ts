@@ -4,6 +4,7 @@
 // AI-chat/shared-state wiring. Runs the real server on an ephemeral port.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rmSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 
@@ -14,7 +15,6 @@ let piaToken: string; // owner of the empty production business
 let benStaffId: string; // linked staff record of the benstaff account
 let benTempPassword: string;
 let bizId: string; // Alice's business id (for staff username login)
-const dbPath = path.resolve(__dirname, "..", "data", `test-api-${PORT}.db`);
 
 async function api(method: string, path: string, opts: { token?: string; body?: any } = {}) {
   const res = await fetch(BASE + path, {
@@ -32,9 +32,11 @@ async function api(method: string, path: string, opts: { token?: string; body?: 
 }
 
 beforeAll(async () => {
+  const dbPath = path.resolve(__dirname, "..", "data", `test-api-${PORT}.db.json`);
+  rmSync(dbPath, { force: true });
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
-    env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, SEED_DEMO_BUSINESS: "1" },
+    env: { ...process.env, PORT: String(PORT), DB_PATH: path.resolve(__dirname, "..", "data", `test-api-${PORT}.db.json`), SEED_DEMO_BUSINESS: "1" },
     shell: true,
     stdio: "ignore",
   });
@@ -62,24 +64,22 @@ describe("health", () => {
 });
 
 describe("auth and seeded demo business", () => {
-  it("rejects self-service registration (registration removed)", async () => {
-    const r = await api("POST", "/api/auth/register", {
-      body: { name: "X", email: "demo@shiftcover-test.local", password: "DemoOwner123", businessName: "Y" },
-    });
-    expect(r.status).toBe(403);
-    expect(r.body.error).toMatch(/Registration is disabled/i);
+  it("logs in the SEED-provisioned demo owner with sample data", async () => {
+    const r = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } });
+    expect(r.status).toBe(200);
+    expect(r.body.token).toBeTruthy();
+    expect(r.body.user.role).toBe("owner");
+    bizId = r.body.user.businessId;
+    const me = await api("GET", "/api/auth/me", { token: r.body.token });
+    expect(me.body.business.weekStart).toBeTruthy();
+    const branches = await api("GET", "/api/branches", { token: r.body.token });
+    expect(branches.body.branches.length).toBeGreaterThan(0);
   });
 
-  it("SEED_DEMO_BUSINESS provisioned the demo owner with sample data", async () => {
-    const login = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } });
-    expect(login.status).toBe(200);
-    expect(login.body.user.role).toBe("owner");
-    bizId = login.body.user.businessId;
-    const me = await api("GET", "/api/auth/me", { token: login.body.token });
-    expect(me.body.business.weekStart).toBeTruthy();
-    // sample data present (demo business seeded with branches/staff)
-    const branches = await api("GET", "/api/branches", { token: login.body.token });
-    expect(branches.body.branches.length).toBeGreaterThan(0);
+  it("rejects self-service registration (registration removed)", async () => {
+    const r = await api("POST", "/api/auth/register", { body: { name: "X", email: "x@test.local", password: "password123", businessName: "Y" } });
+    expect(r.status).toBe(403);
+    expect(r.body.error).toMatch(/Registration is disabled/i);
   });
 
   it("logs in and returns identity via /me (wrong password rejected)", async () => {
@@ -444,10 +444,13 @@ describe("attendance, notifications, audit", () => {
     expect(after.body.notifications.find((n: any) => n.id === first.id).read).toBe(true);
   });
 
-  it("audit log is retained and undo does not exist (V11)", async () => {
+  it("audit log is retained and undo endpoint responds (V11 + undo added)", async () => {
     const audit = await api("GET", "/api/audit", { token: ownerToken });
     expect(audit.status).toBe(200);
-    expect((await api("POST", "/api/chat/undo", { token: ownerToken, body: {} })).status).toBe(404);
+    // Undo either reverts the last AI apply (200) or reports nothing to undo
+    // (409). It must never 404 — the endpoint is part of the contract now.
+    const undo = await api("POST", "/api/chat/undo", { token: ownerToken, body: {} });
+    expect([200, 409]).toContain(undo.status);
   });
 });
 
@@ -561,27 +564,20 @@ describe("P3: swap, replacement cancel, attendance confirm, staff offday history
 });
 
 describe("business data isolation", () => {
-  it("a second business cannot see or mutate the first business's data", async () => {
-    // Second owner is provisioned via the staff-creation path in the DEMO
-    // business is not possible (owner role needed); instead use the seeded
-    // demo owner for business A and create a fresh business B through the
-    // same bootstrap the server uses for tests (SEED flag only creates one).
-    // Isolation is verified by checking B's staff ids never leak into A.
+  it("cross-business staff ids never resolve — ids are businessId-scoped", async () => {
     const otherLogin = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } });
     const otherToken = otherLogin.body.token;
     const staff = await api("GET", "/api/staff", { token: otherToken });
     const target = staff.body.staff[0];
+    // Rename within own business works
     await api("PATCH", `/api/staff/${target.id}`, { token: otherToken, body: { name: "Renamed Isolation Probe" } });
-    // A second business (created by seeding the server twice is impossible in
-    // one process) — isolation between the SAME business's owner and staff is
-    // covered by role tests above. Cross-business isolation is guaranteed by
-    // businessId-scoped lookups; verify ids from A don't resolve in B by
-    // patching with a fabricated id from another "namespace".
+    const after = await api("GET", "/api/staff", { token: otherToken });
+    expect(after.body.staff.find((s: any) => s.name === "Renamed Isolation Probe")).toBeTruthy();
+    // A fabricated cross-namespace id never resolves (404)
     const fakeId = target.id + "-otherbiz";
     const cross = await api("PATCH", `/api/staff/${fakeId}`, { token: otherToken, body: { name: "Cross Biz Attack" } });
     expect(cross.status).toBe(404);
-    const staffAfter = await api("GET", "/api/staff", { token: otherToken });
-    expect(staffAfter.body.staff.find((s: any) => s.name === "Renamed Isolation Probe")).toBeTruthy();
   });
 });
+
 

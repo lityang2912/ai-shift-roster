@@ -3,7 +3,7 @@
 import { Link } from "react-router-dom";
 import { useCallback, useState } from "react";
 import {
-  AlertTriangle, Building2, CalendarPlus, ClipboardList, RefreshCw, Sparkles, Users,
+  AlertTriangle, Building2, CalendarPlus, ClipboardList, RefreshCw, Upload, Users,
 } from "lucide-react";
 import { api, type DashboardData } from "../api";
 import { Badge, Button, Card, dayName, EmptyState, ErrorState, hhmm, Loading, useAction, useEffectOnce } from "../ui";
@@ -25,6 +25,13 @@ export function DashboardPage() {
     await api.generate();
     await load();
   }, "Roster generated").finally(() => setBusy(false));
+
+  const [publishing, setPublishing] = useState(false);
+  const publishDraft = () => run(async () => {
+    setPublishing(true);
+    await api.publish();
+    await load();
+  }, "Draft roster published — staff portal updated").finally(() => setPublishing(false));
 
   if (error && !data) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <Loading />;
@@ -51,10 +58,12 @@ export function DashboardPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Link to="/roster"><Button variant="secondary">Open roster</Button></Link>
           <Button onClick={generate} loading={busy}><RefreshCw size={14} /> {data.hasDraft ? "Regenerate roster" : "Generate roster"}</Button>
-          <Link to="/staff"><Button variant="secondary">Add staff</Button></Link>
-          <Link to="/roster"><Button variant="secondary"><Sparkles size={14} /> AI Assistant</Button></Link>
+          {data.rosterStatus !== "published" && (
+            <Button variant="secondary" onClick={() => publishDraft()} loading={publishing}>
+              <Upload size={14} /> Publish draft
+            </Button>
+          )}
         </div>
       </div>
 

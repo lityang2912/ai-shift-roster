@@ -6,11 +6,13 @@
 import type {
   OffDayRequest,
   RosterEntry,
+  Shop,
   ShiftTemplate,
   Warning,
 } from "../types";
 import type { ChatAction, ChatProposal, ProposalIssue, ProposalValidation } from "./types";
 import { buildContext, checkAssignment, breakIsLegal, legalBreakStarts } from "../rules";
+import { generateRoster } from "../generate";
 import { planBreaks } from "../breaks";
 import { scoreCandidate } from "../fairness";
 import { minutesToHHMM, weekdayOf } from "../time";
@@ -92,6 +94,118 @@ export function resolveIntents(state: RosterState, intents: unknown): ResolveRes
           const staffId = requiredId(state.staff.map((s) => s.id), intent["staffId"], "staffId");
           const date = requiredDate(intent["date"]);
           actions.push({ type: "apply_leave", staffId, date, reason: intent["reason"] ? String(intent["reason"]) : undefined });
+          break;
+        }
+        case "add_staff": {
+          const name = String(intent["name"] ?? "").trim();
+          if (!name) throw new Error("add_staff requires a name");
+          if (name.length > 60) throw new Error("name too long (max 60)");
+          if (state.staff.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
+            throw new Error(`Staff "${name}" already exists`);
+          }
+          // Resolve shops: explicit list wins; single-shop businesses default
+          // to that shop; otherwise the owner must say which shop.
+          let shopIds = Array.isArray(intent["shopIds"])
+            ? (intent["shopIds"] as unknown[]).map(String)
+            : typeof intent["shopId"] === "string" && intent["shopId"]
+              ? [String(intent["shopId"])]
+              : [];
+          const valid = new Set(state.shops.filter((x) => !x.removedAt).map((x) => x.id));
+          if (shopIds.length > 0) {
+            const bad = shopIds.filter((id) => !valid.has(id));
+            if (bad.length > 0) throw new Error(`Unknown shop(s): ${bad.join(", ")}`);
+          } else if (valid.size === 1) {
+            shopIds = [...valid];
+          } else {
+            throw new Error(`Which shop(s) should ${name} work at? (${[...valid].join(", ")})`);
+          }
+          const maxHours = intent["maxHoursPerWeek"] === undefined ? undefined : Number(intent["maxHoursPerWeek"]);
+          if (maxHours !== undefined && (!Number.isFinite(maxHours) || maxHours < 1 || maxHours > 168)) {
+            throw new Error("maxHoursPerWeek must be 1-168");
+          }
+          actions.push({ type: "add_staff", name, shopIds, maxHoursPerWeek: maxHours });
+          break;
+        }
+        case "generate_roster": {
+          actions.push({ type: "generate_roster" });
+          break;
+        }
+        case "add_branch": {
+          const name = String(intent["name"] ?? "").trim();
+          if (!name) throw new Error("add_branch requires a name");
+          if (state.shops.some((x) => x.name.toLowerCase() === name.toLowerCase() && !x.removedAt)) {
+            throw new Error(`Branch "${name}" already exists`);
+          }
+          const openTime = String(intent["openTime"] ?? "09:00");
+          const closeTime = String(intent["closeTime"] ?? "22:00");
+          for (const t of [openTime, closeTime]) {
+            if (!/^\d{1,2}:\d{2}$/.test(t)) throw new Error(`Invalid time "${t}" (use HH:MM)`);
+          }
+          const address = intent["address"] ? String(intent["address"]).slice(0, 160) : undefined;
+          actions.push({ type: "add_branch", name, address, openTime, closeTime });
+          break;
+        }
+        case "update_branch":
+        case "delete_branch": {
+          const shopId = requiredId(state.shops.map((x) => x.id), intent["shopId"], "shopId");
+          if (type === "update_branch") {
+            const patch: { type: "update_branch"; shopId: string; name?: string; address?: string; openTime?: string; closeTime?: string } = { type, shopId };
+            if (intent["name"]) patch.name = String(intent["name"]).slice(0, 80);
+            if (intent["address"]) patch.address = String(intent["address"]).slice(0, 160);
+            for (const f of ["openTime", "closeTime"] as const) {
+              if (intent[f]) {
+                const t = String(intent[f]);
+                if (!/^\d{1,2}:\d{2}$/.test(t)) throw new Error(`Invalid ${f} "${t}" (use HH:MM)`);
+                patch[f] = t;
+              }
+            }
+            actions.push(patch);
+          } else {
+            // Blocked if any active staff can only work here.
+            const onlyHere = state.staff.filter((st) => st.active && st.allowedShopIds.includes(shopId) && st.allowedShopIds.length === 1);
+            if (onlyHere.length > 0) {
+              throw new Error(`Cannot delete: ${onlyHere.map((s) => s.name).join(", ")} can only work at this branch`);
+            }
+            actions.push({ type: "delete_branch", shopId });
+          }
+          break;
+        }
+        case "update_staff": {
+          const staffId = requiredId(state.staff.map((s) => s.id), intent["staffId"], "staffId");
+          const patch: { type: "update_staff"; staffId: string; name?: string; shopIds?: string[]; maxHoursPerWeek?: number } = { type, staffId };
+          if (intent["name"]) patch.name = String(intent["name"]).slice(0, 60);
+          if (Array.isArray(intent["shopIds"])) {
+            const shopIds = (intent["shopIds"] as unknown[]).map(String);
+            const bad = shopIds.filter((id) => !state.shops.some((x) => x.id === id));
+            if (bad.length > 0) throw new Error(`Unknown shop(s): ${bad.join(", ")}`);
+            patch.shopIds = shopIds;
+          }
+          if (intent["maxHoursPerWeek"] !== undefined) {
+            const h = Number(intent["maxHoursPerWeek"]);
+            if (!Number.isFinite(h) || h < 1 || h > 168) throw new Error("maxHoursPerWeek must be 1-168");
+            patch.maxHoursPerWeek = h;
+          }
+          if (!patch.name && !patch.shopIds && patch.maxHoursPerWeek === undefined) {
+            throw new Error("update_staff needs at least one of name / shopIds / maxHoursPerWeek");
+          }
+          actions.push(patch);
+          break;
+        }
+        case "remove_staff": {
+          const staffId = requiredId(state.staff.map((s) => s.id), intent["staffId"], "staffId");
+          actions.push({ type: "remove_staff", staffId });
+          break;
+        }
+        case "publish_roster": {
+          actions.push({ type: "publish_roster" });
+          break;
+        }
+        case "reject_leave": {
+          const requestId = String(intent["requestId"] ?? "");
+          const req = state.offDayRequests.find((r) => r.id === requestId);
+          if (!req) throw new Error(`Unknown leave request "${requestId}"`);
+          if (req.status !== "requested") throw new Error(`Request is already ${req.status}`);
+          actions.push({ type: "reject_leave", requestId });
           break;
         }
         case "approve_leave":
@@ -698,6 +812,10 @@ export interface AuditEntry {
   beforeRequests: OffDayRequest[];
   /** Entries after the change. */
   afterEntries: RosterEntry[];
+  /** Staff list before the change (present when the proposal hired staff). */
+  beforeStaff?: import("../types").Staff[];
+  /** Shops before the change (present when the proposal touched branches). */
+  beforeShops?: import("../types").Shop[];
 }
 
 /** In-memory audit trail of applied proposals (newest last). */
@@ -712,8 +830,170 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
   }
   proposal.beforeEntries = state.entries.map((e) => ({ ...e }));
   const beforeRequests = state.offDayRequests.map((r) => ({ ...r }));
+  const beforeStaff = JSON.parse(JSON.stringify(state.staff)) as RosterState["staff"];
+  const beforeShops = JSON.parse(JSON.stringify(state.shops));
 
   state.entries = simulate(state, proposal.actions, []).map((e) => ({ ...e }));
+  // add_staff writes into staff settings (batch = several intents); a snapshot
+  // is kept so undo can restore the pre-hire roster AND staff list.
+  proposal.beforeStaff = beforeStaff;
+  for (const action of proposal.actions) {
+    if (action.type !== "add_staff") continue;
+    state.staff.push({
+      id: action.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || makeEntryId(),
+      name: action.name,
+      phone: "",
+      type: "full_time",
+      homeShopId: action.shopIds[0]!,
+      allowedShopIds: [...action.shopIds],
+      fixedOffDay: null,
+      // Personal weekly cap: only set when the owner specified one, else the
+      // business default (rules.ts fallback) applies.
+      maxHoursPerWeek: action.maxHoursPerWeek,
+      availability: [],
+      active: true,
+    } as RosterState["staff"][number]);
+  }
+  // Branch / staff management, publish and leave-reject execution.
+  // beforeShops snapshot lives on the proposal so undo restores branches too.
+  let shopsTouched = false;
+  const hhmmToMin = (t: string): number => {
+    const [h, m] = t.split(":").map(Number);
+    return h! * 60 + m!;
+  };
+  const autoTemplates = (shopId: string, prefix: string, openTime: string, closeTime: string): ShiftTemplate[] => {
+    const open = hhmmToMin(openTime);
+    const close = hhmmToMin(closeTime);
+    const total = close - open;
+    const mk = (id: string, nm: string, start: number, end: number, winStart: number, winEnd: number): ShiftTemplate => ({
+      id, shopId, name: nm, start, end,
+      breakName: end <= 780 ? "Lunch" : "Dinner",
+      breakWindowStart: winStart, breakWindowEnd: winEnd,
+      staffNeeded: { 0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1 },
+    });
+    if (total <= 6 * 60) {
+      const winStart = Math.min(open + 2 * 60, close - 60);
+      return [mk(`${prefix}-main`, "Main", open, close, winStart, Math.min(winStart + 2 * 60, close))];
+    }
+    // Handover-shift design (V12): two shifts overlap by ~3h and BOTH break
+    // windows sit inside that overlap so a single-person shop is never empty,
+    // with every work stretch ≤ 5 h (rule 8) and each shift ≤ 8 h/day (rule 4):
+    //   morning  open … morningBreak+3h   — break at open+4.5h (evening just arrived)
+    //   evening  morningBreak … close     — break at close-4.5h  (morning still covering)
+    // e.g. 10:00-22:00 → morning 10:00-17:30 (break 14:30-15:00),
+    //      evening 14:30-22:00 (break 17:00-17:30).
+    const morningBreak = open + Math.min(270, Math.floor(total / 2) - 60);
+    const eveningStart = morningBreak;
+    const eveningBreak = Math.max(morningBreak + 120, close - 270);
+    // Morning covers until the evening person's break ENDS (17:30 for 10-22):
+    // shifts stay 7.5h so six working days = exactly 45h (statutory cap).
+    const morningEnd = Math.min(eveningBreak + 30, close);
+    return [
+      mk(`${prefix}-morning`, "Morning", open, morningEnd, morningBreak, morningBreak + 30),
+      mk(`${prefix}-evening`, "Evening", eveningStart, close, eveningBreak, eveningBreak + 30),
+    ];
+  };
+
+
+
+
+  for (const action of proposal.actions) {
+    switch (action.type) {
+      case "add_branch": {
+        const shopId = action.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || makeEntryId();
+        const all = { 0: { open: hhmmToMin(action.openTime), close: hhmmToMin(action.closeTime) }, 1: { open: hhmmToMin(action.openTime), close: hhmmToMin(action.closeTime) }, 2: { open: hhmmToMin(action.openTime), close: hhmmToMin(action.closeTime) }, 3: { open: hhmmToMin(action.openTime), close: hhmmToMin(action.closeTime) }, 4: { open: hhmmToMin(action.openTime), close: hhmmToMin(action.closeTime) }, 5: { open: hhmmToMin(action.openTime), close: hhmmToMin(action.closeTime) }, 6: { open: hhmmToMin(action.openTime), close: hhmmToMin(action.closeTime) } } as Shop["openingHours"];
+        state.shops.push({ id: shopId, name: action.name, colour: "#64748b", openingHours: all, minPeopleInShop: 1, address: action.address });
+        state.shiftTemplates.push(...autoTemplates(shopId, shopId, action.openTime, action.closeTime));
+        shopsTouched = true;
+        break;
+      }
+      case "update_branch": {
+        const shop = state.shops.find((x) => x.id === action.shopId);
+        if (shop) {
+          if (action.name) shop.name = action.name;
+          if (action.address !== undefined) (shop as Shop & { address?: string }).address = action.address;
+          if (action.openTime || action.closeTime) {
+            const openTime = action.openTime ?? minutesToHHMM(Object.values(shop.openingHours)[0]!.open);
+            const closeTime = action.closeTime ?? minutesToHHMM(Object.values(shop.openingHours)[0]!.close);
+            for (const wd of [0, 1, 2, 3, 4, 5, 6] as const) {
+              shop.openingHours[wd] = { open: hhmmToMin(openTime), close: hhmmToMin(closeTime) };
+            }
+            // Rebuild this shop's templates so engine windows match the new hours.
+            state.shiftTemplates = state.shiftTemplates.filter((t) => t.shopId !== shop.id);
+            state.shiftTemplates.push(...autoTemplates(shop.id, shop.id, openTime, closeTime));
+            // Existing entries may fall outside the new hours — flag, don't delete.
+            for (const e of state.entries) {
+              if (e.shopId === shop.id) e.ruleWarning = true;
+            }
+          }
+          shopsTouched = true;
+        }
+        break;
+      }
+      case "delete_branch": {
+        const shop = state.shops.find((x) => x.id === action.shopId);
+        if (shop) {
+          shop.removedAt = new Date().toISOString();
+          state.shiftTemplates = state.shiftTemplates.filter((t) => t.shopId !== shop.id);
+          state.entries = state.entries.filter((e) => e.shopId !== shop.id);
+          shopsTouched = true;
+        }
+        break;
+      }
+      case "update_staff": {
+        const st = state.staff.find((x) => x.id === action.staffId);
+        if (st) {
+          if (action.name) st.name = action.name;
+          if (action.shopIds) {
+            st.allowedShopIds = [...action.shopIds];
+            if (!st.allowedShopIds.includes(st.homeShopId)) st.homeShopId = st.allowedShopIds[0]!;
+          }
+          if (action.maxHoursPerWeek !== undefined) st.maxHoursPerWeek = action.maxHoursPerWeek;
+        }
+        break;
+      }
+      case "remove_staff": {
+        const st = state.staff.find((x) => x.id === action.staffId);
+        if (st) {
+          st.active = false;
+          state.entries = state.entries.filter((e) => e.staffId !== st.id);
+        }
+        break;
+      }
+      case "publish_roster": {
+        // Publish is executed by the caller (chatRoutes) which owns the
+        // business record — handled after applyProposal returns.
+        break;
+      }
+      case "reject_leave": {
+        const req = draftOffDayRequests.find((r) => r.id === action.requestId);
+        if (req) {
+          req.status = "not_given";
+          req.notGivenReason = "Rejected by owner via AI chat";
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  if (shopsTouched) proposal.beforeShops = beforeShops;
+
+  // generate_roster re-runs the engine over the current draft (pinned kept).
+  if (proposal.actions.some((a) => a.type === "generate_roster")) {
+    const result = generateRoster({
+      weekStart: state.weekStart,
+      business: state.business,
+      shops: state.shops,
+      shiftTemplates: state.shiftTemplates,
+      staff: state.staff,
+      offDayRequests: state.offDayRequests,
+      pinnedEntries: state.entries.filter((e) => e.pinned),
+      seed: state.seed + 1,
+    });
+    state.entries = result.entries;
+    state.warnings = result.warnings;
+  }
   // Replacement shifts inherit the removed shift's break when it is still
   // legal for the same template; everything else gets planBreaks().
   inheritBreaksForReplacements(state, proposal);
@@ -741,15 +1021,23 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
     beforeEntries: proposal.beforeEntries,
     beforeRequests,
     afterEntries: state.entries.map((e) => ({ ...e })),
+    beforeStaff: proposal.beforeStaff,
+    beforeShops: proposal.beforeShops,
   });
 }
 
-/** Undo the most recent applied proposal (restores entries + leave records). */
+/** Undo the most recent applied proposal (restores entries, leave records AND staff list). */
 export function undoLastProposal(state: RosterState): AuditEntry | undefined {
   const last = auditLog.pop();
   if (!last) return undefined;
   state.entries = last.beforeEntries.map((e) => ({ ...e }));
   state.offDayRequests = last.beforeRequests.map((r) => ({ ...r }));
+  if (last.beforeStaff && last.beforeStaff.length > 0) {
+    state.staff = JSON.parse(JSON.stringify(last.beforeStaff));
+  }
+  if (last.beforeShops) {
+    state.shops = JSON.parse(JSON.stringify(last.beforeShops));
+  }
   state.warnings = rescanWarnings(state);
   return last;
 }

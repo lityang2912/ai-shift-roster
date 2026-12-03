@@ -64,7 +64,9 @@ export interface Warning {
   slot?: string;
 }
 
+/** F9 leave reason categories (mirrors backend/src/types.ts). */
 export const LEAVE_REASONS = ["Sick/MC", "Emergency", "Annual leave", "Family", "Transport", "Other"] as const;
+export type LeaveReason = (typeof LEAVE_REASONS)[number];
 
 export interface LeaveAttachment {
   id: string;
@@ -80,7 +82,7 @@ export interface OffDayRequest {
   weekStart: string;
   date: string;
   note?: string;
-  reason?: string;
+  reason?: LeaveReason;
   status: "requested" | "given" | "not_given" | "cancelled";
   notGivenReason?: string;
   alternativeDate?: string | null;
@@ -127,6 +129,15 @@ export type ChatAction =
   | { type: "add"; shopId: string; shiftTemplateId: string; date: string; staffId?: string }
   | { type: "change_break"; entryId: string; breakStart?: number | null; breakEnd?: number | null }
   | { type: "apply_leave"; staffId: string; date: string; reason?: string }
+  | { type: "add_staff"; name: string; shopIds: string[]; maxHoursPerWeek?: number }
+  | { type: "generate_roster" }
+  | { type: "add_branch"; name: string; address?: string; openTime: string; closeTime: string }
+  | { type: "update_branch"; shopId: string; name?: string; address?: string; openTime?: string; closeTime?: string }
+  | { type: "delete_branch"; shopId: string }
+  | { type: "update_staff"; staffId: string; name?: string; shopIds?: string[]; maxHoursPerWeek?: number }
+  | { type: "remove_staff"; staffId: string }
+  | { type: "publish_roster" }
+  | { type: "reject_leave"; requestId: string }
   | { type: "approve_leave"; requestId: string }
   | { type: "deny_leave"; requestId: string };
 
@@ -263,6 +274,7 @@ const DEL = <T,>(p: string) => request<T>("DELETE", p);
 
 export const api = {
   // auth
+  register: (b: { name: string; email: string; password: string; businessName: string; demo?: boolean }) => POST<AuthResponse>("/api/auth/register", b),
   loginOwner: (email: string, password: string) => POST<AuthResponse>("/api/auth/login", { email, password }),
   loginStaff: (businessId: string, username: string, password: string) => POST<AuthResponse>("/api/auth/login", { businessId, username, password }),
   me: () => GET<{ user: UserInfo; business: { id: string; name: string; weekStart: string } }>("/api/auth/me"),
@@ -301,6 +313,30 @@ export const api = {
   // off-days
   offdays: () => GET<{ requests: OffDayRequest[] }>("/api/offdays"),
   allocateOffday: (id: string) => POST<{ allocated: boolean; request: OffDayRequest; warnings: Warning[] }>(`/api/offdays/${id}/allocate`),
+  // Staff: request an off day (F9, optional reason category) then attach proof files.
+  requestOffday: (date: string, opts: { note?: string; reason?: LeaveReason } = {}) =>
+    POST<{ request: OffDayRequest }>("/api/offdays", { date, note: opts.note, reason: opts.reason }),
+  uploadLeaveProof: (requestId: string, file: File) => {
+    // Read the file client-side and send base64 — the backend only accepts JSON.
+    return new Promise<{ attachment: LeaveAttachment; request: OffDayRequest }>((resolveApi, rejectApi) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const base64 = (String(reader.result).split(",")[1] ?? "");
+          resolveApi(await POST<{ attachment: LeaveAttachment; request: OffDayRequest }>(
+            `/api/offdays/${requestId}/attachments`,
+            { fileName: file.name, mimeType: file.type, base64 },
+          ));
+        } catch (e) { rejectApi(e); }
+      };
+      reader.onerror = () => rejectApi(new Error("Failed to read file"));
+      reader.readAsDataURL(file);
+    });
+  },
+  attachmentDownloadUrl: (attachmentId: string) => `/api/attachments/${attachmentId}/token`,
+  /** Owner-only: exchange the attachment id for a short-lived signed URL. */
+  attachmentSignedUrl: async (attachmentId: string) =>
+    GET<{ url: string; expiresInSec: number; fileName: string }>(`/api/attachments/${attachmentId}/token`),
 
   // replacements
   replacements: () => GET<{ requests: ReplacementRequest[] }>("/api/replacements"),
@@ -329,6 +365,8 @@ export const api = {
     POST<ChatResponse>("/api/chat", { message, history }),
   applyProposal: (proposalId: string, selectedStaffId?: string) => POST<{ reply: string; openSlots?: { entryId: string; date: string }[]; roster?: { entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/apply`, { proposalId, selectedStaffId }),
   rejectProposal: (proposalId: string) => POST<{ reply: string }>(`/api/chat/reject`, { proposalId }),
+  undoLastProposal: () => POST<{ reply: string; roster?: { weekStart: string; entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/undo`, {}),
+  resetRoster: () => POST<{ reply: string; roster?: { weekStart: string; entries: RosterEntry[]; warnings: Warning[] } }>(`/api/chat/reset`, {}),
   chatHealth: () => GET<{ ok: boolean; ilmu: { configured: boolean; model: string }; pendingProposals: number }>("/api/chat/health"),
 
   // exports
@@ -341,11 +379,5 @@ export const api = {
   respondReplacement: (id: string, action: "accept" | "decline") => PATCH<{ request: ReplacementRequest; entry?: RosterEntry }>(`/api/staff-portal/replacements/${id}`, { action }),
   portalAttendance: () => GET<{ records: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[] }>("/api/staff-portal/attendance"),
   portalOffdays: () => GET<{ requests: OffDayRequest[] }>("/api/staff-portal/offdays"),
-  portalRequestOffday: (date: string, reason: string, note?: string) => POST<{ request: OffDayRequest }>("/api/offdays", { date, reason, note }),
-  portalCancelOffday: (id: string) => PATCH<{ request: OffDayRequest }>(`/api/staff-portal/offdays/${id}/cancel`),
-  uploadOffdayAttachment: (requestId: string, f: { fileName: string; mimeType: string; base64: string }) =>
-    POST<{ attachment: LeaveAttachment; request: OffDayRequest }>(`/api/offdays/${requestId}/attachments`, f),
-  attachmentToken: (id: string) => GET<{ url: string; expiresInSec: number; fileName: string }>(`/api/attachments/${id}/token`),
 };
-
 

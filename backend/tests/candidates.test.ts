@@ -20,7 +20,7 @@ async function api(method: string, p: string, opts: { body?: any; token?: string
 
 beforeAll(async () => {
   const dbPath = path.resolve(__dirname, "..", "data", `test-candidates-${PORT}.db`);
-  rmSync(dbPath, { force: true });
+  rmSync(dbPath, { force: true, recursive: true });
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
     env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, SEED_DEMO_BUSINESS: "1" },

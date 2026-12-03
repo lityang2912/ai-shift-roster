@@ -33,6 +33,11 @@ import type { ApiContext } from "./src/api";
 
 const PORT = Number(process.env.PORT ?? 4000);
 const store = new InMemoryStore();
+// Mirror the whole store to data/store.json (accounts, rosters, leave requests
+// incl. attachments metadata, AI proposals/audit) so a restart restores
+// everything. data/ is gitignored. Tests override the location via DB_PATH so
+// they never see (or clobber) the developer's live data.
+store.enablePersistence(process.env.DB_PATH ?? "data");
 
 // SEED_DEMO_BUSINESS=1 bootstraps a demo owner + demo business with sample
 // data at startup (for tests/evaluation). Replaces the removed self-service
@@ -84,6 +89,9 @@ const server = createServer(async (req, res) => {
         res.end(__raw);
         return;
       }
+      // Persist after every successful non-GET call (all mutations are
+      // non-GET). Batched by the store's microtask flush.
+      if (req.method !== "GET") store.save();
       sendJson(res, 200, result);
       return;
     }
@@ -105,5 +113,5 @@ server.listen(PORT, () => {
   console.log(`  scheduling  : /api/roster/*, /api/staff, /api/branches, /api/shift-templates, /api/settings`);
   console.log(`  workflow    : /api/offdays, /api/replacements, /api/staff-portal/*, /api/attendance, /api/notifications`);
   console.log(`  AI chat     : /api/chat/* (owner-only, shared roster state)`);
-  console.log(`  NOTE: in-memory state; undo removed; audit log kept; ILMU key stays server-side.`);
+  console.log(`  NOTE: state mirrored to data/store.json (atomic write, reloaded on start); ILMU key stays server-side.`);
 });
