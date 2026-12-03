@@ -127,7 +127,7 @@ export function RosterPage() {
   const blockingWarnings = data.warnings.filter((w) => w.code === "SHORT_STAFFED" || w.code === "COVERAGE_BELOW_MIN");
 
   return (
-    <div className="space-y-4">
+    <div className="page-fade space-y-4">
       {/* Header — primary actions visible on mobile, tools grouped below */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

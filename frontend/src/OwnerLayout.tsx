@@ -37,7 +37,7 @@ export default function OwnerLayout() {
   const doLogout = () => { logout(); navigate("/login"); };
 
   const sidebar = (
-    <nav className={`flex h-full flex-col bg-navy-800 text-white transition-all duration-150
+    <nav className={`flex h-full flex-col bg-navy-800 text-white transition-all duration-300 ease-out
       ${open ? "lg:w-60" : "lg:w-16"}
       max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-60
       ${mobileOpen ? "max-lg:block" : "max-lg:hidden"}`}>
@@ -90,7 +90,7 @@ export default function OwnerLayout() {
 
   if (aiMode) {
     return (
-      <div className="flex h-screen flex-col overflow-hidden bg-white">
+      <div className="page-fade flex h-screen flex-col overflow-hidden bg-white">
         {/* AI-mode top bar: identity + logout only (no nav chrome) */}
         <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-2.5">
           <div className="flex items-center gap-2">
@@ -108,7 +108,7 @@ export default function OwnerLayout() {
           onClick={() => navigate("/roster")}
           title="Switch to manual mode"
           aria-label="Switch to manual mode"
-          className="fixed bottom-6 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-navy-700 text-white shadow-lg transition-all hover:scale-105 hover:bg-navy-600 lg:bottom-8 lg:right-8">
+          className="float-rise fixed bottom-6 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-navy-700 text-white shadow-lg transition-all duration-200 hover:scale-105 hover:bg-navy-600 lg:bottom-8 lg:right-8">
           <CalendarDays size={22} />
           <span className="text-[9px] font-semibold leading-none">Manual</span>
         </button>
@@ -121,8 +121,8 @@ export default function OwnerLayout() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <div className={`hidden lg:block transition-all ${open ? "w-60" : "w-16"}`} aria-hidden="true">{sidebar}</div>
+    <div className="page-fade flex h-screen overflow-hidden">
+      <div className={`hidden lg:block transition-all duration-300 ease-out ${open ? "w-60" : "w-16"}`} aria-hidden="true">{sidebar}</div>
       {/* Mobile drawer: separate instance so lg-hidden doesn't hide it */}
       <div className="lg:hidden">{mobileOpen && sidebar}</div>
       {mobileOpen && <div className="fixed inset-0 z-30 bg-navy-900/50 lg:hidden" onClick={() => setMobileOpen(false)} />}
@@ -151,7 +151,7 @@ export default function OwnerLayout() {
           onClick={() => navigate("/ai")}
           title="Switch to the AI Assistant"
           aria-label="Switch to the AI Assistant"
-          className="fixed bottom-16 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-sky-600 text-white shadow-lg transition-all hover:scale-105 hover:bg-sky-500 lg:bottom-8 lg:right-8 max-lg:bottom-20">
+          className="float-rise fixed bottom-16 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-sky-600 text-white shadow-lg transition-all duration-200 hover:scale-105 hover:bg-sky-500 lg:bottom-8 lg:right-8 max-lg:bottom-20">
           <Sparkles size={22} />
           <span className="text-[9px] font-semibold leading-none">AI</span>
         </button>

@@ -106,7 +106,7 @@ export function AiAssistantPage() {
   if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-4xl min-h-0 flex-col overflow-hidden px-4 sm:px-6">
+    <div className="page-fade mx-auto flex h-full w-full max-w-4xl min-h-0 flex-col overflow-hidden px-4 sm:px-6">
       {/* ── Minimal header ── */}
       <div className="flex shrink-0 items-center justify-between border-b border-slate-100 py-3">
         <h1 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
