@@ -11,7 +11,7 @@ interface AuthState {
   business: Business | null;
   loading: boolean;
   loginOwner: (email: string, password: string) => Promise<void>;
-  loginStaff: (businessId: string, username: string, password: string) => Promise<void>;
+  loginStaff: (username: string, password: string, businessId?: string) => Promise<void>;
   logout: () => void;
   refresh: () => Promise<void>;
 }
@@ -53,8 +53,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [applyAuth, refresh]);
 
-  const loginStaff = useCallback(async (businessId: string, username: string, password: string) => {
-    applyAuth(await api.loginStaff(businessId, username, password));
+  const loginStaff = useCallback(async (username: string, password: string, businessId?: string) => {
+    applyAuth(await api.loginStaff(username, password, businessId));
     await refresh();
   }, [applyAuth, refresh]);
 

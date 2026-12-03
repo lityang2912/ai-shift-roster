@@ -74,11 +74,20 @@ export function AiAssistantPage() {
 
   const apply = async (p: ChatProposal, selectedStaffId?: string) => {
     setApplyingId(p.id);
+    let accounts: { name: string; username: string; email: string | null; tempPassword: string }[] | undefined;
     const ok = await run(async () => {
-      await api.applyProposal(p.id, selectedStaffId);
+      const res = await api.applyProposal(p.id, selectedStaffId);
+      accounts = res.createdAccounts;
     }, "Proposal applied — draft roster updated");
     setApplyingId(null);
-    if (ok) setTurns((prev) => prev.map((t) => (t.proposal?.id === p.id ? { ...t, proposal: { ...t.proposal!, status: "applied" } } : t)));
+    if (ok) {
+      setTurns((prev) => prev.map((t) => (t.proposal?.id === p.id ? { ...t, proposal: { ...t.proposal!, status: "applied" } } : t)));
+      if (accounts && accounts.length > 0) {
+        const created = accounts;
+        const lines = created.map((a) => `👤 ${a.name} — username: ${a.username} · password: ${a.tempPassword}`).join("\n");
+        setTurns((prev) => [...prev, { role: "assistant", content: `🔑 Staff portal logins created (password is ${created[0].tempPassword} — share these with the staff):\n${lines}` }]);
+      }
+    }
   };
 
   const reject = async (p: ChatProposal) => run(async () => {

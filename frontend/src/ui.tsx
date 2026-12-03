@@ -55,10 +55,10 @@ export function Badge({ tone = "grey", children, className = "" }: { tone?: Tone
 }
 
 // ── Form fields ──────────────────────────────────────────────────────────────
-export function Field({ label, error, children, hint }: { label: string; error?: string; hint?: string; children: ReactNode }) {
+export function Field({ label, error, children, hint, labelClassName = "" }: { label: string; error?: string; hint?: string; children: ReactNode; labelClassName?: string }) {
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-xs font-medium text-navy-700">{label}</span>
+      <span className={`text-xs font-medium text-navy-700 ${labelClassName}`}>{label}</span>
       {children}
       {hint && !error && <span className="text-[11px] text-slate-400">{hint}</span>}
       {error && <span className="text-[11px] font-medium text-red-600">{error}</span>}

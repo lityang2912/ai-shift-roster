@@ -2,7 +2,7 @@
 // credentials, availability and branch permissions. Uses existing staff APIs.
 
 import { useCallback, useState } from "react";
-import { KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
+import { Copy, KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
 import { api, type Branch, type Staff } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, hhmm, Input,
@@ -12,7 +12,7 @@ import {
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function StaffPage() {
-  const [staff, setStaff] = useState<Staff[]>([]);
+  const [staff, setStaff] = useState<(Staff & { portalAccount?: { username: string; email: string } | null })[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -23,6 +23,9 @@ export function StaffPage() {
   const [confirmRemove, setConfirmRemove] = useState<Staff | null>(null);
   const [busy, setBusy] = useState(false);
   const [credentials, setCredentials] = useState<{ username: string; tempPassword: string } | null>(null);
+  const [businessId, setBusinessId] = useState("");
+
+  const [bizCopied, setBizCopied] = useState(false);
   const run = useAction();
 
   const load = useCallback(async () => {
@@ -31,6 +34,7 @@ export function StaffPage() {
       const [s, b] = await Promise.all([api.staff(), api.branches()]);
       setStaff(s.staff);
       setBranches(b.branches);
+      setBusinessId(s.businessId);
     } catch (e) { setError(e instanceof Error ? e.message : "Failed to load staff"); } finally { setLoading(false); }
   }, []);
   useEffectOnce(() => { void load(); });
@@ -62,6 +66,19 @@ export function StaffPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-navy-800">Staff Management</h1>
+          {businessId && (
+            <button
+              className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 hover:text-navy-700"
+              onClick={async () => {
+                await navigator.clipboard.writeText(businessId).catch(() => {});
+                setBizCopied(true);
+                setTimeout(() => setBizCopied(false), 1500);
+              }}
+              title="Click to copy the Business ID — staff need it only if their username exists in multiple businesses">
+              <span>Business ID: <code className="rounded bg-slate-100 px-1">{businessId}</code></span>
+              {bizCopied ? <span className="text-emerald-600">copied ✓</span> : <Copy size={12} />}
+            </button>
+          )}
           <p className="text-xs text-slate-500">{staff.length} staff member(s)</p>
         </div>
         <Button onClick={() => setAddOpen(true)}><Plus size={14} /> Add staff</Button>
@@ -91,6 +108,16 @@ export function StaffPage() {
                   <div>
                     <p className="font-semibold text-navy-800">{s.name}</p>
                     <p className="text-xs text-slate-500">{s.phone || "no phone"}</p>
+                    {s.portalAccount ? (
+                      <button
+                        className="mt-1 flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
+                        onClick={async () => { await navigator.clipboard.writeText(s.portalAccount!.username).catch(() => {}); }}
+                        title="Click to copy the portal username">
+                        <KeyRound size={11} /> Portal: <code className="rounded bg-slate-100 px-1">{s.portalAccount.username}</code>
+                      </button>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-slate-400">no portal account — create one when adding staff via AI or Edit</p>
+                    )}
                   </div>
                   <div className="flex flex-col items-end gap-1">
                     <Badge tone={s.type === "full_time" ? "navy" : "grey"}>{s.type.replace("_", "-")}</Badge>

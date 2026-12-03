@@ -247,6 +247,12 @@ export class InMemoryStore {
     return u && u.role === "staff" ? u : undefined;
   }
 
+  /** All staff accounts with this username across every business (V13 login). */
+  findByUsernameAcrossBusinesses(username: string): User[] {
+    const key = username.toLowerCase();
+    return [...this.users.values()].filter((u) => u.role === "staff" && u.username?.toLowerCase() === key);
+  }
+
   createUser(input: Omit<User, "id" | "createdAt" | "passwordHash"> & { password: string }): User {
     const user: User = {
       ...input,

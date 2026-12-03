@@ -289,10 +289,12 @@ function TemplateFormModal({ open, template, shopId, branches, onClose, reload }
         </Field>
         <Field label="Start"><Input type="time" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} /></Field>
         <Field label="End"><Input type="time" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} /></Field>
-        <Field label="Break name"><Input value={form.breakName} onChange={(e) => setForm({ ...form, breakName: e.target.value })} /></Field>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Break window from"><Input type="time" value={form.breakStart} onChange={(e) => setForm({ ...form, breakStart: e.target.value })} /></Field>
-          <Field label="Break window to"><Input type="time" value={form.breakEnd} onChange={(e) => setForm({ ...form, breakEnd: e.target.value })} /></Field>
+        {/* Break name on its own row; the two window times side by side in a
+            dedicated 2-col grid with nowrap labels so nothing wraps/misaligns */}
+        <Field label="Break name" hint="e.g. Lunch / Dinner"><Input value={form.breakName} onChange={(e) => setForm({ ...form, breakName: e.target.value })} /></Field>
+        <div className="sm:col-span-2 grid grid-cols-2 gap-3 items-end">
+          <Field label="Break window from" labelClassName="whitespace-nowrap"><Input type="time" value={form.breakStart} onChange={(e) => setForm({ ...form, breakStart: e.target.value })} /></Field>
+          <Field label="Break window to" labelClassName="whitespace-nowrap"><Input type="time" value={form.breakEnd} onChange={(e) => setForm({ ...form, breakEnd: e.target.value })} /></Field>
         </div>
         <Field label="Staff needed (weekdays)" hint="Mon–Fri"><Input type="number" min={0} max={20} value={form.neededWeekday} onChange={(e) => setForm({ ...form, neededWeekday: e.target.value })} /></Field>
         <Field label="Staff needed (weekend)" hint="Sat & Sun"><Input type="number" min={0} max={20} value={form.neededWeekend} onChange={(e) => setForm({ ...form, neededWeekend: e.target.value })} /></Field>
