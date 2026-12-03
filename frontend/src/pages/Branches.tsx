@@ -3,7 +3,7 @@
 
 import { useCallback, useState } from "react";
 import { Building2, Clock, Trash2 } from "lucide-react";
-import { api, type Branch, type ShiftTemplate } from "../api";
+import { api, friendlyError, type Branch, type ShiftTemplate } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, hhmm, Input,
   Loading, Modal, Select, useAction, useEffectOnce, useToast,
@@ -175,7 +175,7 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
       await reload();
       toast("success", isEdit ? "Branch updated" : "Branch added");
       onClose();
-    } catch (err) { toast("error", err instanceof Error ? err.message : "Save failed"); } finally { setBusy(false); }
+    } catch (err) { toast("error", friendlyError(err)); } finally { setBusy(false); }
   };
 
   return (
@@ -275,7 +275,7 @@ function TemplateFormModal({ open, template, shopId, branches, onClose, reload }
       await reload();
       toast("success", isEdit ? "Template updated" : "Template added");
       onClose();
-    } catch (err) { toast("error", err instanceof Error ? err.message : "Save failed"); } finally { setBusy(false); }
+    } catch (err) { toast("error", friendlyError(err)); } finally { setBusy(false); }
   };
 
   return (
@@ -307,4 +307,3 @@ function TemplateFormModal({ open, template, shopId, branches, onClose, reload }
     </Modal>
   );
 }
-

@@ -81,7 +81,6 @@ export function HistoryPage() {
       </div>
     );
   }
-
   const entries = (detail?.entries ?? []).filter((e) => branchFilter === "all" || e.shopId === branchFilter);
 
   return (
@@ -123,7 +122,7 @@ export function HistoryPage() {
               <p>shiftcover.app</p>
             </div>
           </div>
-          <table className="w-full text-xs">
+          <table aria-label="Published roster assignments" className="w-full text-xs">
             <thead>
               <tr className="text-left uppercase text-slate-400">
                 <th className="pb-1">Branch</th><th>Day</th><th>Staff</th><th>Shift</th><th>Time</th><th>Break</th><th>Hours</th>
@@ -153,7 +152,7 @@ export function HistoryPage() {
       )}
 
       <Card title="Published versions">
-        <table className="w-full text-sm">
+        <table aria-label="Published versions" className="w-full text-sm">
           <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Week</th><th>Published at</th><th>By</th><th>Shifts</th><th></th></tr></thead>
           <tbody>
             {weeks.map((w) => (

@@ -3,7 +3,7 @@
 
 import { useCallback, useState } from "react";
 import { KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
-import { api, type Branch, type Staff } from "../api";
+import { api, friendlyError, type Branch, type Staff } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, hhmm, Input,
   Loading, Modal, Select, useAction, useEffectOnce, useToast,
@@ -154,7 +154,6 @@ export function StaffPage() {
     </div>
   );
 }
-
 function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials }: {
   open: boolean; staff: Staff | null; branches: Branch[]; onClose: () => void;
   reload: () => Promise<void>; onCredentials: (c: { username: string; tempPassword: string }) => void;
@@ -228,7 +227,7 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
       await reload();
       onClose();
     } catch (err) {
-      toast("error", err instanceof Error ? err.message : "Save failed");
+      toast("error", friendlyError(err));
     } finally { setBusy(false); }
   };
 

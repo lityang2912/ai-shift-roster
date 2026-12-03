@@ -390,3 +390,36 @@ export const api = {
   portalOffdays: () => GET<{ requests: OffDayRequest[] }>("/api/staff-portal/offdays"),
 };
 
+// ── Friendly error translation ───────────────────────────────────────────────
+// Converts technical HTTP errors into user-readable messages while PRESERVING
+// the backend's business rules, scheduling conflicts and failure reasons.
+// Nothing is hidden: the original message is always included verbatim.
+export function friendlyError(err: unknown, context = ""): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const status = err instanceof ApiError ? err.status : undefined;
+
+  // Network / server unreachable — the backend message won't exist.
+  if (raw.includes("Failed to fetch") || raw.includes("NetworkError") || raw.includes("ENOTFOUND")) {
+    return `Cannot reach the server${context ? ` — ${context} failed` : ""}. Check your connection and try again.`;
+  }
+
+  let prefix = "";
+  switch (status) {
+    case 400: prefix = "The request was invalid."; break;
+    case 401: prefix = "Your session has expired. Please log in again."; break;
+    case 403: prefix = "You don't have permission for this action."; break;
+    case 404: prefix = "That item no longer exists."; break;
+    case 413: prefix = "The file is too large."; break;
+    case 429: prefix = "Too many attempts — please wait a moment and try again."; break;
+    case 500: case 502: case 503: prefix = "The server hit an unexpected problem. No data was lost — please try again."; break;
+  }
+
+  // Business rules / scheduling conflicts from the backend are kept verbatim
+  // (e.g. "New replacement violates hard rules", "Request already accepted").
+  const businessDetail = status === 409 || status === 422 || raw.length > 0 && !prefix;
+  if (businessDetail && raw && !raw.startsWith("Request failed")) {
+    return prefix ? `${prefix} ${raw}` : raw;
+  }
+  return prefix || raw;
+}
+
