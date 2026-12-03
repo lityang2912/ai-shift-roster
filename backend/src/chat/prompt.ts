@@ -39,12 +39,27 @@ export function buildSystemPrompt(state: RosterState): string {
         `- staffId=${s.id} name="${s.name}" type=${s.type} homeShop=${s.homeShopId} allowedShops=[${s.allowedShopIds.join(",")}]${s.fixedOffDay !== null && s.fixedOffDay !== undefined ? ` fixedOffDay=${WEEKDAY_NAMES[s.fixedOffDay]}` : ""}`,
     )
     .join("\n");
+  // ALL leave statuses (V13): the owner asks "who is on leave?" and expects
+  // approved/allocated leaves too, not just pending ones.
+  const staffNameOf = (id: string) => state.staff.find((s) => s.id === id)?.name ?? id;
+  const statusLabel: Record<string, string> = {
+    requested: "PENDING",
+    given: "APPROVED (allocated)",
+    not_given: "REJECTED",
+    cancelled: "CANCELLED",
+  };
   const leaveLines = state.offDayRequests
-    .filter((r) => r.status === "requested")
-    .map(
-      (r: { id: string; staffId: string; date: string }) =>
-        `- requestId=${r.id} staff=${state.staff.find((s) => s.id === r.staffId)?.name ?? r.staffId} date=${r.date} (${weekdayName(r.date)})`,
-    )
+    .map((r) => {
+      const att = (r as { attachments?: { fileName: string }[] }).attachments;
+      const mc = att && att.length > 0 ? ` · MC/proof attached (${att.map((a) => a.fileName).join(", ")})` : "";
+      const reason = (r as { reason?: string }).reason ? ` · reason: ${(r as { reason?: string }).reason}` : "";
+      const note = r.note ? ` · note: ${r.note}` : "";
+      return `- requestId=${r.id} staff=${staffNameOf(r.staffId)} date=${r.date} (${weekdayName(r.date)}) status=${statusLabel[r.status] ?? r.status}${reason}${mc}${note}`;
+    })
+    .join("\n");
+  // Replacement requests (V13): progress visibility for the owner.
+  const replacementLines = ((state as unknown as { replacements?: { id: string; staffId: string; date: string; status: string }[] }).replacements ?? [])
+    .map((r) => `- replacementId=${r.id} staff=${staffNameOf(r.staffId)} date=${r.date} status=${r.status}`)
     .join("\n");
   const warningLines = state.warnings.map((w) => `- [${w.code}] ${w.message}`).join("\n");
 
@@ -105,8 +120,10 @@ Shift templates:
 ${templateLines}
 Staff:
 ${staffLines}
-Pending leave requests:
+Leave requests (ALL statuses — PENDING = awaiting allocation, APPROVED/allocated = taking effect):
 ${leaveLines || "(none)"}
+Replacement requests:
+${replacementLines || "(none)"}
 Roster entries:
 ${rosterLines}
 Existing warnings:
@@ -160,6 +177,7 @@ RULES YOU MUST FOLLOW:
 - The app validates every intent against hard employment rules and shows the owner a preview to Apply. You propose, the app validates, the owner confirms. Never claim a change is already done — say it is a proposal waiting for Apply.
 - If the request is a QUESTION about data (hours worked, who works the most, remaining hours to the weekly cap, weekend coverage, who is on leave), compute the answer from the roster entries above and answer in "reply" with NO intents. Weekly hours per staff = sum of (end-start)/60 over entries of that week. The weekly cap is ${state.business.maxHoursPerWeek} h (personal overrides shown in the staff list).
 - When the owner asks for a WhatsApp export ("生成发WhatsApp的排班表"), reply in "reply" telling them the export is ready and set "whatsapp_export": true.
+- LEAVE REPORTING RULE: when the owner asks who is on leave / who has time off (e.g. "who is on leave this week?"), report BOTH pending AND approved/allocated leaves with dates and reasons — never answer "none" just because the pending list is empty. Use the replacement request list when asked about replacement progress.
 - CAPACITY WARNING RULE (mandatory): whenever the owner does add_branch, add_staff, generate_roster, or asks to schedule — if the Shortfall line above shows under-supply (capacity < demand), or any single branch's eligible capacity is below its own demand, you MUST proactively warn in "reply" with the exact numbers (demand vs capacity, staff recommended) IN THE OWNER'S LANGUAGE and offer to add staff via add_staff. Never let the owner walk into a generate that will produce "short by N" warnings without this heads-up. Conversely, if capacity is sufficient, do not nag.
 - Dates are within the roster week ${state.weekStart} (Monday) to ${state.weekStart.slice(0, 8)}13 (Sunday). "this Friday" = ${state.weekStart.slice(0, 8)}11, "Saturday" = ${state.weekStart.slice(0, 8)}12, "Sunday" = ${state.weekStart.slice(0, 8)}13.`;
 }

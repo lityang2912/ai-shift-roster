@@ -1,14 +1,14 @@
 // Staff portal — mobile-first. Own published shifts, today's shift, team
 // roster, off-day request history with allocation outcomes, replacement
-// requests (accept/decline), attendance, published WhatsApp export.
+// requests (accept/decline), published roster.
 // Drafts and other staff's private records are never visible (server-enforced).
 
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CalendarDays, CalendarPlus, Check, ClipboardList, Clock, LogOut, Paperclip, RefreshCw, Send, Users, X,
+  CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
-import { api, friendlyError, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
+import { api, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
 import { useAuth } from "../auth";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, hhmm, Loading,
@@ -18,7 +18,6 @@ import {
 interface PortalData {
   roster: { weekStart: string; publishedAt: string; entries: RosterEntry[] } | null;
   replacements: ReplacementRequest[];
-  attendance: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[];
   offdays: OffDayRequest[];
 }
 
@@ -27,27 +26,22 @@ export function PortalPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<PortalData | null>(null);
   const [loading, setLoading] = useState(true);
-  // Per-card loading on manual refresh: cards keep their content and dim
-  // instead of the whole page collapsing to a spinner (avoids layout jump).
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<{ request: ReplacementRequest; action: "accept" | "decline" } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const run = useAction();
 
-  const load = useCallback(async (isRefresh = false) => {
+  const load = useCallback(async () => {
     setError("");
-    if (isRefresh) setRefreshing(true); // dim content, keep layout (no flash)
     try {
-      const [roster, replacements, attendance, offdays] = await Promise.all([
+      const [roster, replacements, offdays] = await Promise.all([
         api.portalRoster().catch(() => null),
         api.portalReplacements(),
-        api.portalAttendance().catch(() => ({ records: [] })),
         api.portalOffdays().catch(() => ({ requests: [] })),
       ]);
-      setData({ roster, replacements: replacements.requests, attendance: attendance.records, offdays: offdays.requests });
-    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); setRefreshing(false); }
+      setData({ roster, replacements: replacements.requests, offdays: offdays.requests });
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); }
   }, []);
   useEffectOnce(() => { void load(); });
 
@@ -84,9 +78,7 @@ export function PortalPage() {
           </div>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => { void load(true); }} disabled={refreshing} aria-label="Refresh portal data">
-            <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
-          </Button>
+          <Button variant="secondary" onClick={() => { void load(); }}><RefreshCw size={14} /></Button>
           <Button variant="ghost" onClick={() => { logout(); navigate("/staff-login"); }}><LogOut size={14} /> Log out</Button>
         </div>
       </header>
@@ -182,7 +174,7 @@ export function PortalPage() {
       )}
 
       {/* Request an off day (F9: optional reason + MC/proof attachment) */}
-      <OffDayRequestForm onDone={() => load(true)} />
+      <OffDayRequestForm onDone={load} />
 
       {/* Off-day requests (engine allocation outcomes) */}
       <Card title="My off-day requests">
@@ -214,29 +206,6 @@ export function PortalPage() {
         )}
         <p className="mt-2 text-[11px] text-slate-400">Allocation happens automatically when the roster is generated — no approval needed.</p>
       </Card>
-
-      {/* Attendance */}
-      <Card title={<span className="flex items-center gap-2"><ClipboardList size={14} /> My attendance</span>}>
-        <ClockCard todayRecords={data.attendance.filter((a) => a.date === new Date().toISOString().slice(0, 10))} onDone={load} />
-        {data.attendance.length === 0 ? (
-          <EmptyState title="No attendance records" />
-        ) : (
-          <table aria-label="My attendance" className="w-full text-sm">
-            <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Date</th><th>Status</th><th>Check-in</th><th>Check-out</th></tr></thead>
-            <tbody>
-              {data.attendance.map((a) => (
-                <tr key={a.id} className="border-t border-slate-100">
-                  <td className="py-1.5">{a.date}</td>
-                  <td><Badge tone={a.status === "present" ? "green" : a.status === "late" ? "amber" : a.status === "absent" ? "red" : "navy"}>{a.status.replace("_", " ")}</Badge></td>
-                  <td>{a.checkIn ?? "—"}</td>
-                  <td>{a.checkOut ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
-
 
       <ConfirmDialog
         open={confirm !== null} busy={busy}
@@ -272,7 +241,7 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
       setDate(""); setNote(""); setFile(null);
       await onDone();
     } catch (err) {
-      setFormError(friendlyError(err));
+      setFormError(err instanceof Error ? err.message : "Request failed");
     } finally {
       setSubmitting(false);
     }
@@ -325,52 +294,3 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
   );
 }
 
-// ── Clock In / Clock Out (V13) — punches today's attendance ──────────────────
-function ClockCard({ todayRecords, onDone }: {
-  todayRecords: { id: string; date: string; status: string; checkIn?: string; checkOut?: string; note?: string }[];
-  onDone: () => Promise<void> | void;
-}) {
-  const toast = useToast();
-  const [busy, setBusy] = useState<"in" | "out" | null>(null);
-  const record = todayRecords[0];
-  const clockedIn = Boolean(record?.checkIn);
-  const clockedOut = Boolean(record?.checkOut);
-  const local = (iso?: string) => iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-
-  const punch = async (kind: "in" | "out") => {
-    setBusy(kind);
-    try {
-      if (kind === "in") {
-        const r = await api.clockIn();
-        toast("success", `Clocked in at ${local(r.record.checkIn)}${r.shiftStart ? ` (shift starts ${r.shiftStart})` : " — no shift scheduled today"}${r.record.status === "late" ? " — marked LATE" : ""}`);
-      } else {
-        const r = await api.clockOut();
-        toast("success", `Clocked out at ${local(r.record.checkOut)}`);
-      }
-      await onDone();
-    } catch (e) {
-      toast("error", e instanceof Error ? e.message : "Punch failed");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-      <span className="flex items-center gap-1.5 text-sm font-semibold text-navy-800"><Clock size={15} /> Today</span>
-      <span className="text-xs text-slate-600">
-        {clockedIn ? `In: ${local(record!.checkIn)}` : "Not clocked in"}
-        {clockedOut ? ` · Out: ${local(record!.checkOut)}` : ""}
-        {record?.status && <span className={record.status === "late" ? "ml-2 font-semibold text-orange-600" : "ml-2 text-slate-500"}>({record.status})</span>}
-      </span>
-      <div className="ml-auto flex gap-2">
-        <Button onClick={() => punch("in")} loading={busy === "in"} disabled={clockedIn || busy !== null}>
-          <Clock size={13} /> Clock In
-        </Button>
-        <Button variant="secondary" onClick={() => punch("out")} loading={busy === "out"} disabled={!clockedIn || clockedOut || busy !== null}>
-          <X size={13} /> Clock Out
-        </Button>
-      </div>
-    </div>
-  );
-}
