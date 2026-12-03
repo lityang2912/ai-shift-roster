@@ -570,10 +570,8 @@ export function AiAssistantPage() {
       if (res.createdAccounts && res.createdAccounts.length > 0) {
         const lines = res.createdAccounts
           .map((a) => `👤 ${a.name} — username: ${a.username} · password: ${a.tempPassword}`)
-          .join("
-");
-        pushTurn({ role: "assistant", content: `🔑 Staff portal logins created (password is temporary, shown only here):
-${lines}` });
+          .join("\n");
+        pushTurn({ role: "assistant", content: `🔑 Staff portal logins created (password is temporary, shown only here):\n${lines}` });
       }
     }, "Proposal applied — draft roster updated");
     setApplyingId(null);
