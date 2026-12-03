@@ -696,7 +696,3 @@ function SwapModal({ open, onClose, reload, entries, staff }: {
     </Modal>
   );
 }
-
-
-
-

@@ -307,5 +307,3 @@ function TemplateFormModal({ open, template, shopId, branches, onClose, reload }
     </Modal>
   );
 }
-
-

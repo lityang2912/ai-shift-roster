@@ -47,7 +47,7 @@ export function PortalPage() {
         api.portalAttendance().catch(() => ({ records: [] })),
         api.portalOffdays().catch(() => ({ requests: [] })),
       ]);
-      setData({ roster, replacements: replacements.requests, attendance: attendance.records, offdays: offdays.requests });
+      setData({ roster, replacements: replacements.requests, offdays: offdays.requests });
     } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); setRefreshing(false); }
   }, []);
   useEffectOnce(() => { void load(); });
@@ -222,40 +222,6 @@ export function PortalPage() {
         <p className="mt-2 text-[11px] text-slate-400">Allocation happens automatically when the roster is generated — no approval needed.</p>
       </Card>
 
-      {/* Attendance */}
-      <Card title={<span className="flex items-center gap-2"><ClipboardList size={14} /> My attendance</span>}>
-        {data.attendance.length === 0 ? (
-          <EmptyState title="No attendance records" />
-        ) : (
-          <table aria-label="My attendance" className="w-full text-sm">
-            <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Date</th><th>Status</th><th>Check-in</th><th>Check-out</th></tr></thead>
-            <tbody>
-              {data.attendance.map((a) => (
-                <tr key={a.id} className="border-t border-slate-100">
-                  <td className="py-1.5">{a.date}</td>
-                  <td><Badge tone={a.status === "present" ? "green" : a.status === "late" ? "amber" : a.status === "absent" ? "red" : "navy"}>{a.status.replace("_", " ")}</Badge></td>
-                  <td>{a.checkIn ?? "—"}</td>
-                  <td>{a.checkOut ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
-
-      {/* Export */}
-      <Card title="Downloads">
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={copyRoster}><Download size={13} /> Copy roster (WhatsApp)</Button>
-          {data.roster && (
-            <a href={whatsappShareUrl("My ShiftCover roster")} target="_blank" rel="noreferrer">
-              <Button variant="success"><Download size={13} /> Share via WhatsApp</Button>
-            </a>
-          )}
-        </div>
-        <p className="mt-2 text-[11px] text-slate-400">Nothing is sent automatically — you choose the chat and confirm before sending.</p>
-      </Card>
-
       <ConfirmDialog
         open={confirm !== null} busy={busy}
         title={confirm?.action === "accept" ? "Accept replacement?" : "Decline replacement?"}
@@ -342,5 +308,3 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
     </Card>
   );
 }
-
-

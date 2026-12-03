@@ -81,7 +81,6 @@ export function HistoryPage() {
       </div>
     );
   }
-
   const entries = (detail?.entries ?? []).filter((e) => branchFilter === "all" || e.shopId === branchFilter);
 
   return (
@@ -177,4 +176,3 @@ export function HistoryPage() {
     </div>
   );
 }
-

@@ -288,6 +288,3 @@ export function LeavePage() {
     </div>
   );
 }
-
-
-

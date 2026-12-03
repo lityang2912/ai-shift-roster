@@ -154,7 +154,6 @@ export function StaffPage() {
     </div>
   );
 }
-
 function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials }: {
   open: boolean; staff: Staff | null; branches: Branch[]; onClose: () => void;
   reload: () => Promise<void>; onCredentials: (c: { username: string; tempPassword: string }) => void;
@@ -314,4 +313,3 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
     </Modal>
   );
 }
-
