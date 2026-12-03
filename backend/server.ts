@@ -42,17 +42,24 @@ store.enablePersistence(process.env.DB_PATH ?? "data");
 // SEED_DEMO_BUSINESS=1 bootstraps a demo owner + demo business with sample
 // data at startup (for tests/evaluation). Replaces the removed self-service
 // registration endpoint: accounts are provisioned, never self-created.
+// Idempotent: skipped when a Demo Business already exists in the loaded
+// store.json, so restarts never duplicate it.
 if (process.env.SEED_DEMO_BUSINESS === "1") {
-  const { createRosterState } = await import("./src/chat/rosterStore");
-  const { cloneRosterState } = await import("./src/store");
-  const demoRoster = cloneRosterState(createRosterState(42));
-  const business = store.createBusiness("Demo Business", demoRoster, structuredClone(demoRoster.business));
-  const owner = store.createUser({
-    businessId: business.id, role: "owner", name: "Demo Owner",
-    email: "demo@shiftcover-test.local", password: "DemoOwner123",
-  });
-  store.createSession(owner);
-  console.log(`  seeded demo business: ${business.id} (owner: demo@shiftcover-test.local / DemoOwner123)`);
+  const alreadySeeded = [...store.businesses.values()].some((b) => b.name === "Demo Business");
+  if (alreadySeeded) {
+    console.log("  SEED_DEMO_BUSINESS: Demo Business already exists — skipping seed");
+  } else {
+    const { createRosterState } = await import("./src/chat/rosterStore");
+    const { cloneRosterState } = await import("./src/store");
+    const demoRoster = cloneRosterState(createRosterState(42));
+    const business = store.createBusiness("Demo Business", demoRoster, structuredClone(demoRoster.business));
+    const owner = store.createUser({
+      businessId: business.id, role: "owner", name: "Demo Owner",
+      email: "demo@shiftcover-test.local", password: "DemoOwner123",
+    });
+    store.createSession(owner);
+    console.log(`  seeded demo business: ${business.id} (owner: demo@shiftcover-test.local / DemoOwner123)`);
+  }
 }
 
 type AnyRoute = { method: string; pattern: RegExp; roles?: RouteDef["roles"]; handler: (ctx: ApiContext, body: any, params: URLSearchParams, ids: string[]) => unknown };
