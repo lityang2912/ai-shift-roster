@@ -45,6 +45,7 @@ export const sampleShops: Shop[] = [
     id: "shop-c",
     name: "Shop C",
     colour: "#d97706",
+    ot: true, // evening shop 19:00-23:00 — hours don't count toward day/week caps
     openingHours: {
       0: { ...openingAB }, 1: { ...openingAB }, 2: { ...openingAB }, 3: { ...openingAB },
       4: { ...openingAB }, 5: { ...openingAB }, 6: { ...openingAB },
@@ -85,28 +86,17 @@ interface StaffSeed {
 }
 
 const seeds: StaffSeed[] = [
-  { id: "ali", name: "Ali", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b"] },
-  { id: "siti", name: "Siti", type: "full_time", homeShopId: "shop-a" },
-  { id: "mei", name: "Mei Ling", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b"] },
-  { id: "kumar", name: "Kumar", type: "full_time", homeShopId: "shop-a" },
-  { id: "tom", name: "Tom", type: "full_time", homeShopId: "shop-a", fixedOffDay: 0 }, // Sunday off
-  { id: "nurul", name: "Nurul", type: "full_time", homeShopId: "shop-a", fixedOffDay: 6 }, // Saturday off
-  { id: "hock", name: "Hock Chuan", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-b", "shop-c"] },
-  { id: "priya", name: "Priya", type: "full_time", homeShopId: "shop-b" },
-  { id: "aminah", name: "Aminah", type: "full_time", homeShopId: "shop-b" },
-  { id: "farah", name: "Farah", type: "full_time", homeShopId: "shop-b" },
-  { id: "devi", name: "Devi", type: "full_time", homeShopId: "shop-c" },
-  { id: "weisong", name: "Wei Song", type: "full_time", homeShopId: "shop-c" },
-  { id: "daniel", name: "Daniel", type: "full_time", homeShopId: "shop-c" },
-  { id: "lin", name: "Lin Dan", type: "full_time", homeShopId: "shop-c", bothShops: ["shop-c", "shop-a"] },
-  {
-    id: "jian",
-    name: "Jian Hao",
-    type: "full_time",
-    homeShopId: "shop-c",
-    // Student: unavailable before 12:00 on weekdays.
-    unavailableWeekdaysBefore: [{ weekday: 1, to: 720 }, { weekday: 2, to: 720 }, { weekday: 3, to: 720 }, { weekday: 4, to: 720 }, { weekday: 5, to: 720 }],
-  },
+  // 7 staff rotating across shops A (10-19) and B (10-19); shop C (19-23) is OT
+  // covered by whoever is willing — its hours don't count toward caps.
+  { id: "ali", name: "Ali", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b", "shop-c"] },
+  { id: "siti", name: "Siti", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b", "shop-c"] },
+  { id: "mei", name: "Mei Ling", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b", "shop-c"] },
+  { id: "kumar", name: "Kumar", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-a", "shop-b", "shop-c"] },
+  { id: "tom", name: "Tom", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-a", "shop-b", "shop-c"], fixedOffDay: 0 }, // Sunday off
+  { id: "nurul", name: "Nurul", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-a", "shop-b", "shop-c"], fixedOffDay: 6 }, // Saturday off
+  { id: "farah", name: "Farah", type: "full_time", homeShopId: "shop-b", bothShops: ["shop-a", "shop-b", "shop-c"] },
+  // The owner steps in as a cover when a staff member applies for leave.
+  { id: "owner-cover", name: "Owner (cover)", type: "full_time", homeShopId: "shop-a", bothShops: ["shop-a", "shop-b", "shop-c"] },
 ];
 
 export const sampleStaff: Staff[] = seeds.map((s) => ({

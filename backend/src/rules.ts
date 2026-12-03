@@ -63,6 +63,12 @@ export function buildContext(
   };
 }
 
+
+/** OT-shop hours don't count toward daily/weekly caps (Shop C = overtime by policy). */
+function isOtEntry(ctx: RuleContext, e: { shopId: string }): boolean {
+  return ctx.shopById.get(e.shopId)?.ot === true;
+}
+
 function availabilityBlocks(av: StaffAvailability, date: string): boolean {
   if (av.validFrom && date < av.validFrom) return false;
   if (av.validTo && date > av.validTo) return false;
@@ -124,7 +130,10 @@ export function checkAssignment(
   if (sameDay.length > 0) violations.push("DOUBLE_BOOKED");
 
   // Rule 4: daily hours (including this shift).
-  const dailyMinutes = sameDay.reduce((sum, e) => sum + (e.end - e.start), 0) + (shift.end - shift.start);
+  const candidateIsOt = ctx.shopById.get(shopId)?.ot === true;
+  const dailyMinutes = sameDay
+    .filter((e) => !isOtEntry(ctx, e))
+    .reduce((sum, e) => sum + (e.end - e.start), 0) + (candidateIsOt ? 0 : shift.end - shift.start);
   if (hoursBetween(0, dailyMinutes) > ctx.business.maxHoursPerDay) violations.push("HOURS_OVER_DAILY");
 
   // Rule 4: spread-over — span from earliest start to latest end including this shift.
@@ -138,8 +147,8 @@ export function checkAssignment(
   const weekDates = new Set(datesOfWeek(weekStart));
   const weeklyMinutes =
     existing
-      .filter((e) => e.staffId === staffId && weekDates.has(e.date))
-      .reduce((sum, e) => sum + (e.end - e.start), 0) + (shift.end - shift.start);
+      .filter((e) => e.staffId === staffId && weekDates.has(e.date) && !isOtEntry(ctx, e))
+      .reduce((sum, e) => sum + (e.end - e.start), 0) + (candidateIsOt ? 0 : shift.end - shift.start);
   const weeklyMax = staff.maxHoursPerWeek ?? ctx.business.maxHoursPerWeek;
   if (hoursBetween(0, weeklyMinutes) > weeklyMax + 1e-9) violations.push("HOURS_OVER_WEEKLY");
 
@@ -251,7 +260,9 @@ export function checkFullRoster(
     }
 
     // Rule 5: weekly hours.
-    const weeklyMinutes = list.reduce((s, e) => s + (e.end - e.start), 0);
+    const weeklyMinutes = list
+      .filter((e) => !isOtEntry(ctx, e))
+      .reduce((s, e) => s + (e.end - e.start), 0);
     const weeklyMax = staff.maxHoursPerWeek ?? ctx.business.maxHoursPerWeek;
     if (hoursBetween(0, weeklyMinutes) > weeklyMax + 1e-9) {
       warnings.push({

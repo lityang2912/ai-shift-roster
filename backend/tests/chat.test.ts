@@ -265,8 +265,8 @@ describe("change remarks, audit log & 'can't work' filtering", () => {
     const state = createRosterState();
     // Same shop, different days: a legal swap under the one-shift-per-shop config
     // (cross-shop swaps can collide with allowedShopIds / rest-gap rules).
-    const a = state.entries.find((e) => e.shopId === "shop-a" && e.date === "2026-12-07")!;
-    const b = state.entries.find((e) => e.shopId === "shop-a" && e.date === "2026-12-08")!;
+    const a = state.entries.find((e) => e.shopId === "shop-a" && e.date === "2026-12-07")!; // kumar
+    const b = state.entries.find((e) => e.shopId === "shop-a" && e.date === "2026-12-09")!; // ali (free both days)
     const actions: ChatAction[] = [{ type: "swap", entryIdA: a!.id, entryIdB: b!.id }];
     const proposal = {
       id: "p-swapnote", createdAt: new Date().toISOString(), summary: "swap",
