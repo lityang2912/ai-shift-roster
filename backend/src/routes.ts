@@ -22,6 +22,7 @@ import {
   cloneRosterState,
   hashPassword,
   verifyPassword,
+  type AttendanceStatus,
   type BusinessData,
   type ReplacementRequest,
   type User,
@@ -158,17 +159,32 @@ export const routes: RouteDef[] = [
   {
     method: "POST", pattern: /^\/api\/auth\/login$/, handler: (ctx, body) => {
       const password = requireString(body, "password");
-      // Staff accounts log in with a business-scoped username (V11).
+      // Staff accounts log in with a business-scoped username (V11). When no
+      // businessId is supplied, resolve the username across ALL businesses —
+      // a unique match logs in directly; ambiguity asks for the businessId.
       if (typeof body.username === "string" && body.username.trim() !== "") {
-        if (typeof body.businessId !== "string" || !body.businessId) {
-          throw new ApiError(422, "businessId is required for staff username login");
+        const username = body.username.trim();
+        if (typeof body.businessId === "string" && body.businessId) {
+          const user = ctx.store.findUserByUsername(body.businessId, username);
+          if (!user || !verifyPassword(password, user.passwordHash)) {
+            throw new ApiError(401, "Invalid username or password");
+          }
+          const session = ctx.store.createSession(user);
+          return { token: session.token, user: publicUser(user), mustChangePassword: Boolean(user.mustChangePassword) };
         }
-        const user = ctx.store.findUserByUsername(body.businessId, body.username);
-        if (!user || !verifyPassword(password, user.passwordHash)) {
+        const matches = ctx.store.findByUsernameAcrossBusinesses(username);
+        if (matches.length === 0) throw new ApiError(401, "Invalid username or password");
+        if (matches.length > 1) {
+          throw new ApiError(422, `Username "${username}" exists in multiple businesses — please enter your Business ID`, {
+            businessIds: matches.map((u) => ({ businessId: u.businessId, businessName: ctx.store.business(u.businessId)?.name ?? "" })),
+          });
+        }
+        const user = matches[0]!;
+        if (!verifyPassword(password, user.passwordHash)) {
           throw new ApiError(401, "Invalid username or password");
         }
         const session = ctx.store.createSession(user);
-        return { token: session.token, user: publicUser(user), mustChangePassword: Boolean(user.mustChangePassword) };
+        return { token: session.token, user: publicUser(user), mustChangePassword: Boolean(user.mustChangePassword), business: (() => { const b = ctx.store.business(user.businessId); return b ? { id: b.id, name: b.name, weekStart: b.roster.weekStart } : undefined; })() };
       }
       const email = requireEmail(body);
       const user = ctx.store.findUserByEmail(email);
@@ -201,7 +217,14 @@ export const routes: RouteDef[] = [
   {
     method: "GET", pattern: /^\/api\/staff$/, roles: "owner", handler: (ctx) => {
       const b = findBusiness(ctx.store, ctx.businessId);
-      return { staff: b.roster.staff.filter((s) => !s.removedAt).map(publicStaff) };
+      const accounts = new Map([...ctx.store.users.values()]
+        .filter((u) => u.businessId === b.id && u.role === "staff" && u.staffId)
+        .map((u) => [u.staffId!, { username: u.username ?? "", email: u.email || "" }]));
+      return {
+        staff: b.roster.staff.filter((s) => !s.removedAt).map((s) => ({ ...publicStaff(s), portalAccount: accounts.get(s.id) ?? null })),
+        businessId: b.id,
+        businessName: b.name,
+      };
     },
   },
   {
@@ -1215,6 +1238,60 @@ export const replacementRoutes: RouteDef[] = [
       const b = findBusiness(ctx.store, ctx.businessId);
       const { staffId } = requireStaffUser(ctx);
       return { records: b.attendance.filter((r) => r.staffId === staffId) };
+    },
+  },
+  {
+    // V13 staff self clock-in/out. Matches today's PUBLISHED shift to decide
+    // present vs late (late = clock-in after shift start + 15 min grace). If no
+    // published shift exists for today the punch is still recorded (unscheduled)
+    // so the owner sees it — never blocks the demo.
+    method: "POST", pattern: /^\/api\/staff-portal\/attendance\/clock-in$/, roles: "staff", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const now = new Date();
+      const date = now.toISOString().slice(0, 10);
+      const mins = now.getHours() * 60 + now.getMinutes();
+      if (b.attendance.some((r) => r.staffId === staffId && r.date === date && r.checkIn)) {
+        throw new ApiError(409, "Already clocked in today");
+      }
+      // find today's shift from the LATEST published roster (fallback: draft)
+      const published = [...b.published].reverse().find((p) => p.weekStart === mondayOf(date));
+      const shift = (published ?? b.roster).entries.find(
+        (e) => e.staffId === staffId && e.date === date,
+      );
+      const graceMin = 15;
+      const status: AttendanceStatus = shift && mins > shift.start + graceMin ? "late" : "present";
+      const note = shift
+        ? (status === "late"
+            ? `Clock-in ${minutesToHHMM(mins)} (shift starts ${minutesToHHMM(shift.start)})`
+            : `Clocked in on time (shift starts ${minutesToHHMM(shift.start)})`)
+        : "Unscheduled clock-in (no published shift for today)";
+      const record = {
+        id: ctx.store.newId("att"),
+        businessId: b.id,
+        staffId,
+        date,
+        checkIn: now.toISOString(),
+        status,
+        note,
+        assumed: true,
+      };
+      b.attendance.push(record);
+      ctx.store.notify(b, { userId: null, staffId, type: "info", message: `${ctx.user.name} clocked in ${status === "late" ? "LATE" : ""} at ${minutesToHHMM(mins)}.` });
+      return { record, shiftStart: shift ? minutesToHHMM(shift.start) : null };
+    },
+  },
+  {
+    method: "POST", pattern: /^\/api\/staff-portal\/attendance\/clock-out$/, roles: "staff", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const now = new Date();
+      const date = now.toISOString().slice(0, 10);
+      const record = b.attendance.find((r) => r.staffId === staffId && r.date === date && r.checkIn && !r.checkOut);
+      if (!record) throw new ApiError(409, "No clock-in found for today — clock in first");
+      record.checkOut = now.toISOString();
+      ctx.store.notify(b, { userId: null, staffId, type: "info", message: `${ctx.user.name} clocked out at ${minutesToHHMM(now.getHours() * 60 + now.getMinutes())}.` });
+      return { record };
     },
   },
 

@@ -70,30 +70,40 @@ export function StaffLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const run = useAction();
+  const [showBizId, setShowBizId] = useState(false);
 
   if (user) return <Navigate to={user.role === "staff" ? "/portal" : "/dashboard"} replace />;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (!businessId.trim() || !username.trim() || !password) {
-      setError("Business ID, username and password are required.");
+    if (!username.trim() || !password) {
+      setError("Username and password are required.");
       return;
     }
     setBusy(true);
-    localStorage.setItem("shiftcover_staff_biz", businessId.trim());
-    const ok = await run(async () => { await loginStaff(businessId.trim(), username.trim(), password); });
-    setBusy(false);
-    if (ok) navigate("/portal");
+    if (businessId.trim()) localStorage.setItem("shiftcover_staff_biz", businessId.trim());
+    try {
+      await loginStaff(username.trim(), password, businessId.trim() || undefined);
+      navigate("/portal");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Login failed";
+      setError(msg);
+      // 422 = same username in multiple businesses → surface the Business ID field
+      if (msg.includes("multiple businesses")) setShowBizId(true);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <AuthShell title="Staff login" subtitle="View your published shifts and requests" footer={<span>Not staff? <Link className="font-medium text-navy-600 hover:underline" to="/login">Owner login</Link></span>}>
       <form onSubmit={submit} className="flex flex-col gap-3">
-        <Field label="Business ID" hint="Ask your manager for this ID (biz-…)">
-          <Input value={businessId} onChange={(e) => setBusinessId(e.target.value)} placeholder="biz-xxxx" />
-        </Field>
+        {showBizId ? (
+          <Field label="Business ID" hint="Required — your username exists in more than one business. Ask your manager for this ID (biz-…)">
+            <Input value={businessId} onChange={(e) => setBusinessId(e.target.value)} placeholder="biz-xxxx" autoFocus />
+          </Field>
+        ) : null}
         <Field label="Username"><Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. jtan" autoComplete="username" /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></Field>
         {error && <p className="text-xs font-medium text-red-600">{error}</p>}
