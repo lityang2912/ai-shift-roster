@@ -519,7 +519,11 @@ export const routes: RouteDef[] = [
     method: "POST", pattern: /^\/api\/roster\/generate$/, roles: "owner", handler: (ctx, body) => {
       const b = findBusiness(ctx.store, ctx.businessId);
       const weekStart = body?.weekStart ? requireMonday(body, "weekStart") : b.roster.weekStart;
-      const seed = Number(body?.seed ?? b.roster.seed) || b.roster.seed;
+      // Every Regenerate rearranges the schedule: without an explicit seed, bump
+      // the stored seed by 1 — same rules, fresh arrangement each press.
+      const seed = body?.seed !== undefined
+        ? Number(body.seed) || b.roster.seed
+        : b.roster.seed + 1;
       // Coverage floor follows staffing (owner decision): floor = max staffNeeded
       // across the shop's templates. Warnings then fire only on unfilled slots.
       for (const shop of b.roster.shops) {

@@ -144,8 +144,10 @@ describe("F9 leave reason + attachments", () => {
 });
 
 function nextMonday(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
+  // Use a date INSIDE the seeded roster week (2026-12-07..13) — the test server's
+  // draft week. Requesting next-week dates would hit the Thursday deadline gate
+  // (this test runs on a Friday).
+  const d = new Date('2026-12-07T12:00:00');
   return d.toISOString().slice(0, 10);
 }
 
