@@ -1,15 +1,16 @@
 // Staff portal — mobile-first. Own published shifts, today's shift, team
 // roster, off-day request history with allocation outcomes, replacement
-// requests (accept/decline), published roster.
+// requests (accept/decline), attendance, published WhatsApp export.
 // Drafts and other staff's private records are never visible (server-enforced).
 
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
+  CalendarDays, CalendarPlus, Check, ClipboardList, Download, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
-import { api, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
+import { api, friendlyError, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
 import { useAuth } from "../auth";
+import { whatsappShareUrl } from "../export";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, hhmm, Loading,
   useAction, useEffectOnce, useToast,
@@ -18,6 +19,7 @@ import {
 interface PortalData {
   roster: { weekStart: string; publishedAt: string; entries: RosterEntry[] } | null;
   replacements: ReplacementRequest[];
+  attendance: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[];
   offdays: OffDayRequest[];
 }
 
@@ -26,22 +28,27 @@ export function PortalPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<PortalData | null>(null);
   const [loading, setLoading] = useState(true);
+  // Per-card loading on manual refresh: cards keep their content and dim
+  // instead of the whole page collapsing to a spinner (avoids layout jump).
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<{ request: ReplacementRequest; action: "accept" | "decline" } | null>(null);
   const [busy, setBusy] = useState(false);
-
+  const toast = useToast();
   const run = useAction();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     setError("");
+    if (isRefresh) setRefreshing(true); // dim content, keep layout (no flash)
     try {
-      const [roster, replacements, offdays] = await Promise.all([
+      const [roster, replacements, attendance, offdays] = await Promise.all([
         api.portalRoster().catch(() => null),
         api.portalReplacements(),
+        api.portalAttendance().catch(() => ({ records: [] })),
         api.portalOffdays().catch(() => ({ requests: [] })),
       ]);
-      setData({ roster, replacements: replacements.requests, offdays: offdays.requests });
-    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); }
+      setData({ roster, replacements: replacements.requests, attendance: attendance.records, offdays: offdays.requests });
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); setRefreshing(false); }
   }, []);
   useEffectOnce(() => { void load(); });
 
@@ -55,6 +62,12 @@ export function PortalPage() {
     setBusy(false);
     if (ok) setConfirm(null);
   };
+
+  const copyRoster = () => run(async () => {
+    const r = await api.whatsappPublished();
+    await navigator.clipboard.writeText(r.text);
+    toast("info", "Published roster copied — paste into WhatsApp");
+  });
 
   if (loading) return <Loading />;
   if (error) return <div className="mx-auto max-w-2xl p-6"><ErrorState message={error} onRetry={load} /></div>;
@@ -78,7 +91,9 @@ export function PortalPage() {
           </div>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => { void load(); }}><RefreshCw size={14} /></Button>
+          <Button variant="secondary" onClick={() => { void load(true); }} disabled={refreshing} aria-label="Refresh portal data">
+            <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
+          </Button>
           <Button variant="ghost" onClick={() => { logout(); navigate("/staff-login"); }}><LogOut size={14} /> Log out</Button>
         </div>
       </header>
@@ -174,7 +189,7 @@ export function PortalPage() {
       )}
 
       {/* Request an off day (F9: optional reason + MC/proof attachment) */}
-      <OffDayRequestForm onDone={load} />
+      <OffDayRequestForm onDone={() => load(true)} />
 
       {/* Off-day requests (engine allocation outcomes) */}
       <Card title="My off-day requests">
@@ -205,6 +220,40 @@ export function PortalPage() {
           </div>
         )}
         <p className="mt-2 text-[11px] text-slate-400">Allocation happens automatically when the roster is generated — no approval needed.</p>
+      </Card>
+
+      {/* Attendance */}
+      <Card title={<span className="flex items-center gap-2"><ClipboardList size={14} /> My attendance</span>}>
+        {data.attendance.length === 0 ? (
+          <EmptyState title="No attendance records" />
+        ) : (
+          <table aria-label="My attendance" className="w-full text-sm">
+            <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Date</th><th>Status</th><th>Check-in</th><th>Check-out</th></tr></thead>
+            <tbody>
+              {data.attendance.map((a) => (
+                <tr key={a.id} className="border-t border-slate-100">
+                  <td className="py-1.5">{a.date}</td>
+                  <td><Badge tone={a.status === "present" ? "green" : a.status === "late" ? "amber" : a.status === "absent" ? "red" : "navy"}>{a.status.replace("_", " ")}</Badge></td>
+                  <td>{a.checkIn ?? "—"}</td>
+                  <td>{a.checkOut ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
+      {/* Export */}
+      <Card title="Downloads">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={copyRoster}><Download size={13} /> Copy roster (WhatsApp)</Button>
+          {data.roster && (
+            <a href={whatsappShareUrl("My ShiftCover roster")} target="_blank" rel="noreferrer">
+              <Button variant="success"><Download size={13} /> Share via WhatsApp</Button>
+            </a>
+          )}
+        </div>
+        <p className="mt-2 text-[11px] text-slate-400">Nothing is sent automatically — you choose the chat and confirm before sending.</p>
       </Card>
 
       <ConfirmDialog
@@ -241,7 +290,7 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
       setDate(""); setNote(""); setFile(null);
       await onDone();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Request failed");
+      setFormError(friendlyError(err));
     } finally {
       setSubmitting(false);
     }
@@ -293,4 +342,5 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
     </Card>
   );
 }
+
 
