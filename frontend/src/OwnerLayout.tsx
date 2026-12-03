@@ -1,7 +1,7 @@
 // Owner shell: collapsible sidebar, business name, user profile, logout.
 // Only functional P2 items are enabled; P3 pages are marked "upcoming".
 
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import {
   Building2, CalendarDays, ClipboardList, LayoutDashboard, LogOut,
@@ -10,7 +10,6 @@ import {
 import { useAuth } from "./auth";
 
 const NAV: { to: string; label: string; icon: typeof LayoutDashboard; ready: boolean; note?: string }[] = [
-  { to: "/ai", label: "AI Assistant", icon: Sparkles, ready: true },
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, ready: true },
   { to: "/roster", label: "Shift Roster", icon: CalendarDays, ready: true },
   { to: "/staff", label: "Staff Management", icon: Users, ready: true },
@@ -22,6 +21,9 @@ const NAV: { to: string; label: string; icon: typeof LayoutDashboard; ready: boo
 
 export default function OwnerLayout() {
   const { user, business, logout } = useAuth();
+  const location = useLocation();
+  const aiMode = location.pathname === "/ai";
+  const onAiPage = aiMode;
   const navigate = useNavigate();
   const [open, setOpen] = useState(true); // desktop collapse
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -86,6 +88,38 @@ export default function OwnerLayout() {
     </nav>
   );
 
+  if (aiMode) {
+    return (
+      <div className="flex h-screen flex-col overflow-hidden bg-white">
+        {/* AI-mode top bar: identity + logout only (no nav chrome) */}
+        <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <CalendarDays size={18} className="text-sky-300" />
+            <span className="text-sm font-bold text-navy-800">ShiftCover</span>
+            <span className="text-[11px] text-slate-400">{business?.name ?? ""}</span>
+          </div>
+          <button onClick={doLogout} title="Log out"
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700">
+            <LogOut size={14} /> Log out
+          </button>
+        </header>
+        {/* Floating mode switch: AI → Manual */}
+        <button
+          onClick={() => navigate("/roster")}
+          title="Switch to manual mode"
+          aria-label="Switch to manual mode"
+          className="fixed bottom-6 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-navy-700 text-white shadow-lg transition-all hover:scale-105 hover:bg-navy-600 lg:bottom-8 lg:right-8">
+          <CalendarDays size={22} />
+          <span className="text-[9px] font-semibold leading-none">Manual</span>
+        </button>
+        {/* Chat page fills the rest — its own floating switch removed via CSS-free convention */}
+        <main className="min-h-0 flex-1 overflow-hidden">
+          <Outlet />
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen overflow-hidden">
       <div className={`hidden lg:block transition-all ${open ? "w-60" : "w-16"}`} aria-hidden="true">{sidebar}</div>
@@ -102,7 +136,7 @@ export default function OwnerLayout() {
         </main>
         {/* Mobile bottom nav: the highest-frequency pages always one tap away */}
         <nav aria-label="Quick navigation" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white lg:hidden">
-          {[NAV.find(n => n.to === "/roster")!, NAV.find(n => n.to === "/ai")!, NAV.find(n => n.to === "/leave")!, NAV.find(n => n.to === "/dashboard")!].map(({ to, label, icon: Icon }) => (
+          {[NAV.find(n => n.to === "/roster")!, NAV.find(n => n.to === "/leave")!, NAV.find(n => n.to === "/dashboard")!].map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} aria-label={label}
               className={({ isActive }) => `flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] ${isActive ? "font-semibold text-navy-700" : "text-slate-500"}`}>
               <Icon size={18} />
@@ -111,6 +145,17 @@ export default function OwnerLayout() {
           ))}
         </nav>
       </div>
+      {/* Floating mode switch: Manual → AI. Hidden on the AI page itself. */}
+      {!onAiPage && (
+        <button
+          onClick={() => navigate("/ai")}
+          title="Switch to the AI Assistant"
+          aria-label="Switch to the AI Assistant"
+          className="fixed bottom-16 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-sky-600 text-white shadow-lg transition-all hover:scale-105 hover:bg-sky-500 lg:bottom-8 lg:right-8 max-lg:bottom-20">
+          <Sparkles size={22} />
+          <span className="text-[9px] font-semibold leading-none">AI</span>
+        </button>
+      )}
       <button
         onClick={() => setOpen(!open)}
         className="fixed bottom-4 left-[248px] hidden rounded-full border border-slate-200 bg-white p-1.5 text-navy-500 shadow-md hover:bg-slate-50 lg:block"

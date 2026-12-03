@@ -4,9 +4,8 @@
 // this page confirms before republishing).
 
 import { useCallback, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
-  AlertTriangle, Bot, ChevronLeft, ChevronRight, Clock, List, Pin,
+  AlertTriangle, ChevronLeft, ChevronRight, Clock, List, Pin,
   Plus, RefreshCw, Send, Shuffle, Users,
 } from "lucide-react";
 import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
@@ -29,7 +28,6 @@ function shiftGroupName(t: ShiftTemplate): "Morning" | "Evening" | "Other" {
 }
 
 export function RosterPage() {
-  const navigate = useNavigate();
   const [data, setData] = useState<DraftRoster | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -240,15 +238,6 @@ export function RosterPage() {
       <Modal open={whatsapp !== null} title="WhatsApp roster (draft)" onClose={() => setWhatsapp(null)}>
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs">{whatsapp}</pre>
       </Modal>
-{/* ── Floating mode switch: Manual → AI ── */}
-      <button
-        onClick={() => navigate("/ai")}
-        title="Switch to the AI Assistant"
-        aria-label="Switch to the AI Assistant"
-        className="fixed bottom-6 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-sky-600 text-white shadow-lg transition-all hover:scale-105 hover:bg-sky-500 lg:bottom-8 lg:right-8">
-        <Bot size={22} />
-        <span className="text-[9px] font-semibold leading-none">AI</span>
-      </button>
 
     </div>
   );

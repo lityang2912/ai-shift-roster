@@ -5,11 +5,10 @@
 
 import { useRef, useState } from "react";
 import {
-  CalendarDays, Check, RotateCcw, Send, Sparkles, X,
+  Check, RotateCcw, Send, Sparkles, X,
 } from "lucide-react";
 import { api, type ChatAction, type ChatProposal } from "../api";
 import { useAuth } from "../auth";
-import { useNavigate } from "react-router-dom";
 import {
   Badge, Button, dayName, ErrorState, hhmm,
   useAction, useEffectOnce, Input,
@@ -34,7 +33,6 @@ const EXAMPLES = [
 
 export function AiAssistantPage() {
   const { user } = useAuth();
-  const navigate = useNavigate();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -108,16 +106,7 @@ export function AiAssistantPage() {
   if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-3rem)] w-full max-w-4xl min-h-0 flex-col overflow-hidden px-4 sm:px-6">
-      {/* ── Floating mode switch: AI → Manual ── */}
-      <button
-        onClick={() => navigate("/roster")}
-        title="Switch to manual roster editing"
-        aria-label="Switch to manual roster editing"
-        className="fixed bottom-6 right-6 z-40 flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-full bg-navy-700 text-white shadow-lg transition-all hover:scale-105 hover:bg-navy-600 lg:bottom-8 lg:right-8">
-        <CalendarDays size={22} />
-        <span className="text-[9px] font-semibold leading-none">Manual</span>
-      </button>
+    <div className="mx-auto flex h-full w-full max-w-4xl min-h-0 flex-col overflow-hidden px-4 sm:px-6">
       {/* ── Minimal header ── */}
       <div className="flex shrink-0 items-center justify-between border-b border-slate-100 py-3">
         <h1 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
