@@ -631,7 +631,7 @@ function AddEntryModal({ open, onClose, reload, staff, templates, dates, branche
   staff: Staff[]; templates: ShiftTemplate[]; dates: string[]; defaultDate: string; defaultShopId?: string;
   branches: Branch[];
 }) {
-  const branchOf = (id: string) => branches.find((b) => b.id === id);
+  const [shopId, setShopId] = useState(defaultShopId ?? "");
   const [shiftTemplateId, setShiftTemplateId] = useState(defaultShopId ? (templates.find((t) => t.shopId === defaultShopId)?.id ?? "") : "");
   const [date, setDate] = useState(defaultDate);
   const [staffId, setStaffId] = useState("unassigned");
@@ -656,15 +656,22 @@ function AddEntryModal({ open, onClose, reload, staff, templates, dates, branche
   return (
     <Modal open={open} title="Add shift" onClose={onClose}>
       <div className="space-y-3">
-        <Field label="Branch & shift">
-          <Select value={shiftTemplateId} onChange={(e) => setShiftTemplateId(e.target.value)}>
-            <option value="">Select branch & shift…</option>
-            {templates.map((t) => {
-              const shop = branchOf(t.shopId);
-              return <option key={t.id} value={t.id}>{shop ? shop.name + " — " : ""}{t.name} ({hhmm(t.start)}–{hhmm(t.end)})</option>;
-            })}
-          </Select>
-        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Branch">
+            <Select value={shopId} onChange={(e) => { setShopId(e.target.value); setShiftTemplateId(""); }}>
+              <option value="">Select branch…</option>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Shift">
+            <Select value={shiftTemplateId} onChange={(e) => setShiftTemplateId(e.target.value)} disabled={!shopId}>
+              <option value="">{shopId ? "Select shift…" : "Choose a branch first"}</option>
+              {templates.filter((t) => t.shopId === shopId).map((t) => (
+                <option key={t.id} value={t.id}>{t.name} ({hhmm(t.start)}–{hhmm(t.end)})</option>
+              ))}
+            </Select>
+          </Field>
+        </div>
         <Field label="Date">
           <Select value={date} onChange={(e) => setDate(e.target.value)}>
             {dates.map((d, i) => <option key={d} value={d}>{WEEKDAYS[i]} {d}</option>)}
