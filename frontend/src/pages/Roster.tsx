@@ -12,7 +12,7 @@ import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, ty
 import { exportNodeToPng } from "../export";
 import {
   addDaysIso, Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field,
-  hhmm, Input, Loading, Modal, Select, useAction, useEffectOnce, useToast,
+  hhmm, Loading, Modal, Select, useAction, useEffectOnce, useToast,
 } from "../ui";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -94,10 +94,8 @@ export function RosterPage() {
   const dates = data ? datesOf(data.weekStart) : [];
 
   // ── actions ──
-  // P4-frontend: keep ungiven off-days + last seed from the generate response
-  // (Lityang's bench surfaces both; the React UI now does too).
+  // P4-frontend: keep ungiven off-days from the generate response.
   const [ungiven, setUngiven] = useState<{ staffId: string; date: string; reason: string }[]>([]);
-  const [seed, setSeed] = useState<number | null>(null);
   const [showHours, setShowHours] = useState(false); // Yicheng's weekly-hours monitor
 
   // Week selection: the dropdown switches the VIEW immediately — a saved draft
@@ -106,7 +104,7 @@ export function RosterPage() {
   const selectedWeek = data ? addDaysIso(data.weekStart, weekOffset * 7) : "";
   const doGenerate = () => run(async () => {
     setBusy(true);
-    const r = await api.generate(seed ?? undefined, weekOffset !== 0 ? selectedWeek : undefined);
+    const r = await api.generate(undefined, weekOffset !== 0 ? selectedWeek : undefined);
     setUngiven(r.ungivenOffDays ?? []);
     await load();
   }, data?.entries.length ? "Roster regenerated (pinned shifts kept)" : "Roster generated").finally(() => setBusy(false));
@@ -221,15 +219,6 @@ export function RosterPage() {
           <option value="1">Next week</option>
           <option value="2">In 2 weeks</option>
         </Select>
-        {/* Seed control (Lityang's bench): same seed = same roster */}
-        <Input
-          type="number"
-          value={seed ?? ""}
-          onChange={(e) => setSeed(e.target.value === "" ? null : Number(e.target.value))}
-          placeholder="Seed"
-          title="Same seed reproduces the same roster; change it for an alternative plan"
-          className="w-20"
-        />
         <Button variant="ghost" onClick={() => setShowHours(!showHours)} title="Staff weekly hours monitor">
           <Clock size={13} /> Hours
         </Button>
