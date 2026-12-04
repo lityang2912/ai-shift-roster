@@ -6,7 +6,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ChevronLeft, ChevronRight, Clock, ImageIcon, List, Pin,
-  RefreshCw, Send, Users,
+  Plus, RefreshCw, Send, Users,
 } from "lucide-react";
 import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
 import { exportNodeToPng } from "../export";
@@ -205,10 +205,10 @@ export function RosterPage() {
         </Button>
       </div>
 
-      {/* Edit actions: all roster editing happens directly on the grid —
-          click a staff chip to edit/move, click a day cell's "+ add" to add,
-          use "Swap with…" on a chip to pick the swap partner. */}
+      {/* Edit actions: adding opens the full form (branch, date, staff);
+          swapping happens on the grid (click chip, then chip). */}
       <div className="flex flex-wrap items-center gap-2">
+        <Button onClick={() => { setAddDate(null); setAddShop(null); setAddOpen(true); }} variant="secondary"><Plus size={14} /> Add shift</Button>
         {swapSel && (
           <span className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">
             Swapping {staffName(swapSel.staffId)} ({dayName(swapSel.date)}) — click another chip to complete
@@ -247,7 +247,6 @@ export function RosterPage() {
         <WeekView dates={dates} entries={entries} branches={visibleBranches}
           staffName={staffName} template={template}
           onEdit={setEditEntry} onPin={togglePin} onRemove={(e) => setRemoveTarget(e)}
-          onAdd={(shopId, date) => { setAddDate(date); setAddShop(shopId); setAddOpen(true); }}
           onSwap={doGuiSwap} onSwapSel={setSwapSel} swapSel={swapSel} />
       ) : (
         <TimelineView dates={dates} day={day} setDay={setDay} entries={entries} branches={visibleBranches}
@@ -283,7 +282,8 @@ export function RosterPage() {
       <EditEntryModal entry={editEntry} onClose={() => setEditEntry(null)} reload={load}
         staff={staff} templates={templates} dates={dates} />
       <AddEntryModal open={addOpen} onClose={() => { setAddOpen(false); setAddDate(null); setAddShop(null); }} reload={load}
-        staff={staff} templates={templates} dates={dates} defaultDate={addDate ?? dates[0]!} defaultShopId={addShop ?? undefined} />
+        staff={staff} templates={templates} dates={dates} branches={branches}
+        defaultDate={addDate ?? dates[0]!} defaultShopId={addShop ?? undefined} />
 
       {/* GUI swap confirmation (two chips clicked on the grid) */}
       <ConfirmDialog
@@ -356,12 +356,11 @@ export function RosterPage() {
 }
 
 // ── Weekly grid ──────────────────────────────────────────────────────────────
-function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin, onRemove, onAdd, onSwap, swapSel, onSwapSel }: {
+function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin, onRemove, onSwap, swapSel, onSwapSel }: {
   dates: string[]; entries: RosterEntry[]; branches: Branch[];
   staffName: (id: string) => string;
   template: (id: string) => ShiftTemplate | undefined;
   onEdit: (e: RosterEntry) => void; onPin: (e: RosterEntry) => void; onRemove: (e: RosterEntry) => void;
-  onAdd: (shopId: string, date: string) => void;
   onSwap: (a: RosterEntry, b: RosterEntry) => void;
   swapSel: RosterEntry | null;
   onSwapSel: (e: RosterEntry | null) => void;
@@ -433,11 +432,6 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                       </div>
                     </div>
                   ))}
-                  <button
-                    onClick={() => onAdd(branch.id, date)}
-                    className="mt-1 w-full rounded-md border border-dashed border-slate-300 py-1 text-[11px] font-medium text-slate-400 hover:border-navy-400 hover:text-navy-600">
-                    + add
-                  </button>
                 </div>
               );
             })}
@@ -632,10 +626,12 @@ function EditEntryModal({ entry, onClose, reload, staff, templates, dates }: {
 }
 
 // ── Add shift modal ──────────────────────────────────────────────────────────
-function AddEntryModal({ open, onClose, reload, staff, templates, dates, defaultDate, defaultShopId }: {
+function AddEntryModal({ open, onClose, reload, staff, templates, dates, branches, defaultDate, defaultShopId }: {
   open: boolean; onClose: () => void; reload: () => Promise<void>;
   staff: Staff[]; templates: ShiftTemplate[]; dates: string[]; defaultDate: string; defaultShopId?: string;
+  branches: Branch[];
 }) {
+  const branchOf = (id: string) => branches.find((b) => b.id === id);
   const [shiftTemplateId, setShiftTemplateId] = useState(defaultShopId ? (templates.find((t) => t.shopId === defaultShopId)?.id ?? "") : "");
   const [date, setDate] = useState(defaultDate);
   const [staffId, setStaffId] = useState("unassigned");
@@ -660,10 +656,13 @@ function AddEntryModal({ open, onClose, reload, staff, templates, dates, default
   return (
     <Modal open={open} title="Add shift" onClose={onClose}>
       <div className="space-y-3">
-        <Field label="Branch & template">
+        <Field label="Branch & shift">
           <Select value={shiftTemplateId} onChange={(e) => setShiftTemplateId(e.target.value)}>
-            <option value="">Select…</option>
-            {templates.map((t) => <option key={t.id} value={t.id}>{t.name} ({hhmm(t.start)}–{hhmm(t.end)})</option>)}
+            <option value="">Select branch & shift…</option>
+            {templates.map((t) => {
+              const shop = branchOf(t.shopId);
+              return <option key={t.id} value={t.id}>{shop ? shop.name + " — " : ""}{t.name} ({hhmm(t.start)}–{hhmm(t.end)})</option>;
+            })}
           </Select>
         </Field>
         <Field label="Date">
