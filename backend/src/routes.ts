@@ -160,7 +160,6 @@ export const routes: RouteDef[] = [
   {
     method: "POST", pattern: /^\/api\/auth\/login$/, handler: (ctx, body) => {
       const password = requireString(body, "password");
-      console.log(`[login] username=${JSON.stringify(body?.username)} businessId=${JSON.stringify(body?.businessId)} pwLen=${password.length} pwHead=${JSON.stringify(password.slice(0, 3))}`);
       // Staff accounts log in with a business-scoped username (V11). When no
       // businessId is supplied, resolve the username across ALL businesses —
       // a unique match logs in directly; ambiguity asks for the businessId.
