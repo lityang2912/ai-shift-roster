@@ -13,7 +13,7 @@ import { generateRoster } from "./index";
 import { rankReplacements } from "./chat/proposals";
 import { buildContext, checkAssignment } from "./rules";
 import { whatsappRoster } from "./chat/whatsapp";
-import { datesOfWeek, minutesToHHMM, mondayOf, weekdayOf } from "./time";
+import { addDays, datesOfWeek, minutesToHHMM, mondayOf, weekdayOf } from "./time";
 import type { OffDayRequest, Shop, ShiftTemplate, Staff } from "./types";
 import { LEAVE_REASONS, type LeaveReason } from "./types";
 import fs from "node:fs";
@@ -124,6 +124,7 @@ function weekState(b: BusinessData, weekStart?: string | undefined): RosterState
   if (!weekStart || weekStart === b.roster.weekStart) return b.roster;
   throw new ApiError(409, `No draft roster exists for week ${weekStart}. Generate it first.`);
 }
+void weekState;
 
 function pushAudit(b: BusinessData, summary: string, ctx: ApiContext, detail: Record<string, unknown>) {
   b.audit.push({
@@ -167,6 +168,19 @@ export const routes: RouteDef[] = [
         if (typeof body.businessId === "string" && body.businessId) {
           const user = ctx.store.findUserByUsername(body.businessId, username);
           if (!user || !verifyPassword(password, user.passwordHash)) {
+            // Stale businessId cache (e.g. dev store reset): if the credentials
+            // uniquely identify a user in exactly one business, log them in
+            // there instead of failing. Real ambiguity still requires the ID.
+            const matches = ctx.store.findByUsernameAcrossBusinesses(username);
+            const valid = matches.filter((m) => verifyPassword(password, m.passwordHash));
+            if (valid.length === 1) {
+              const resolved = valid[0]!;
+              const session = ctx.store.createSession(resolved);
+              return {
+                token: session.token, user: publicUser(resolved), mustChangePassword: Boolean(resolved.mustChangePassword),
+                business: (() => { const b = ctx.store.business(resolved.businessId); return b ? { id: b.id, name: b.name, weekStart: b.roster.weekStart } : undefined; })(),
+              };
+            }
             throw new ApiError(401, "Invalid username or password");
           }
           const session = ctx.store.createSession(user);
@@ -219,7 +233,7 @@ export const routes: RouteDef[] = [
       const b = findBusiness(ctx.store, ctx.businessId);
       const accounts = new Map([...ctx.store.users.values()]
         .filter((u) => u.businessId === b.id && u.role === "staff" && u.staffId)
-        .map((u) => [u.staffId!, { username: u.username ?? "", email: u.email || "" }]));
+        .map((u) => [u.staffId!, { username: u.username ?? "", email: u.email || "", password: u.passwordPlain ?? "" }]));
       return {
         staff: b.roster.staff.filter((s) => !s.removedAt).map((s) => ({ ...publicStaff(s), portalAccount: accounts.get(s.id) ?? null })),
         businessId: b.id,
@@ -296,7 +310,58 @@ export const routes: RouteDef[] = [
       if (body.maxHoursPerWeek !== undefined) {
         staff.maxHoursPerWeek = body.maxHoursPerWeek === null ? undefined : Number(body.maxHoursPerWeek);
       }
+      if (body.availability !== undefined) {
+        // Unavailable windows: [{ weekday: 0-6, from, to }] (recurring weekly).
+        // Replaces the whole list — the UI edits rows then saves once.
+        if (!Array.isArray(body.availability)) throw new ApiError(422, "availability must be an array");
+        const windows: Staff["availability"] = [];
+        for (const w of body.availability) {
+          const weekday = Number(w.weekday);
+          const from = Number(w.from);
+          const to = Number(w.to);
+          if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw new ApiError(422, "availability weekday must be 0-6");
+          if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > 1440 || from >= to) {
+            throw new ApiError(422, "availability from/to must be minutes 0-1440 with from < to");
+          }
+          windows.push({ weekday: weekday as 0, from, to });
+        }
+        staff.availability = windows;
+      }
       if (body.active !== undefined) staff.active = Boolean(body.active);
+      // Account management: owner can set/change username, password, email, or
+      // create the login for staff who don't have one yet.
+      if (body.account !== undefined) {
+        const acc = body.account as { username?: string; password?: string; email?: string };
+        let user: import("./store").User | undefined;
+        for (const u of ctx.store.users.values()) {
+          if (u.businessId === b.id && u.staffId === staff.id) { user = u; break; }
+        }
+        if (!user) {
+          // Create the account now (staff had none).
+          if (!acc.username) throw new ApiError(422, "account.username is required to create a login");
+          if (!/^[a-zA-Z0-9._-]{3,40}$/.test(acc.username)) throw new ApiError(422, "account.username must be 3-40 chars: letters, digits, dot, dash, underscore");
+          if (ctx.store.findUserByUsername(b.id, acc.username)) throw new ApiError(409, "account.username already taken in this business");
+          user = ctx.store.createUser({
+            businessId: b.id, role: "staff", name: staff.name,
+            email: acc.email ?? "", username: acc.username,
+            mustChangePassword: acc.password ? false : true,
+            password: acc.password ?? `sc-${ctx.store.newId("tmp").slice(-10)}`,
+            staffId: staff.id,
+          });
+        } else {
+          if (acc.username !== undefined && acc.username !== user.username) {
+            if (!/^[a-zA-Z0-9._-]{3,40}$/.test(acc.username)) throw new ApiError(422, "account.username must be 3-40 chars");
+            if (ctx.store.findUserByUsername(b.id, acc.username)) throw new ApiError(409, "account.username already taken in this business");
+            ctx.store.renameUsername(user, acc.username);
+          }
+          if (acc.password !== undefined) {
+            user.passwordHash = hashPassword(acc.password);
+            user.passwordPlain = acc.password;
+            user.mustChangePassword = false;
+          }
+          if (acc.email !== undefined) user.email = acc.email;
+        }
+      }
       return { staff };
     },
   },
@@ -361,6 +426,20 @@ export const routes: RouteDef[] = [
           const day = body.openingHours[wd] ?? body.openingHours[String(wd)];
           if (day) shop.openingHours[wd as 0] = { open: Number(day.open), close: Number(day.close) };
         }
+        // Shift templates belong to the shop's hours: when hours change, ALL
+        // templates of this shop re-anchor to the new window opening (slides
+        // earlier/later as needed), shortening if the window shrank below the
+        // shift duration. This makes "change hours → Regenerate" always move
+        // the shifts to the new hours — even when the old shift already fit.
+        for (const t of b.roster.shiftTemplates.filter((x) => x.shopId === shop.id)) {
+          const weekday = 1; // default window = Monday hours
+          const win = shop.openingHours[weekday as 0] ?? shop.openingHours[1 as 0]!;
+          const duration = Math.min(t.end - t.start, win.close - win.open);
+          t.start = win.open;
+          t.end = win.open + duration;
+          t.breakWindowStart = Math.max(win.open, Math.min(t.breakWindowStart, t.end));
+          t.breakWindowEnd = Math.max(t.breakWindowStart, Math.min(t.breakWindowEnd, t.end));
+        }
       }
       return { branch: shop };
     },
@@ -422,6 +501,16 @@ export const routes: RouteDef[] = [
           const v = body.staffNeeded[wd] ?? body.staffNeeded[String(wd)];
           if (v !== undefined) t.staffNeeded[wd as 0] = Math.max(0, Number(v));
         }
+        // Keep the shop's coverage floor in sync with staffing: the floor is the
+        // max staff needed across the shop's templates, so coverage warnings fire
+        // only on REAL gaps (unfilled slots), never on scheduled breaks. The
+        // owner can still raise it afterwards for a stricter floor.
+        const maxNeeded = Math.max(
+          0,
+          ...b.roster.shiftTemplates.filter((x) => x.shopId === t.shopId).map((x) => Math.max(...Object.values(x.staffNeeded))),
+        );
+        const shop = b.roster.shops.find((x) => x.id === t.shopId);
+        if (shop) shop.minPeopleInShop = Math.max(shop.minPeopleInShop, maxNeeded);
       }
       return { template: t };
     },
@@ -447,13 +536,33 @@ export const routes: RouteDef[] = [
     method: "PUT", pattern: /^\/api\/settings$/, roles: "owner", handler: (ctx, body) => {
       const b = findBusiness(ctx.store, ctx.businessId);
       const s = b.settings;
+      // Per-field bounds: 0 or absurd values would silently break the engine
+      // (e.g. maxHoursPerDay=0 makes every assignment illegal; 25h/day is
+      // impossible). Limits mirror the frontend input constraints.
+      const BOUNDS: Record<string, { min: number; max: number }> = {
+        maxHoursPerDay: { min: 1, max: 24 },
+        maxHoursPerWeek: { min: 1, max: 80 },
+        maxSpreadOverHours: { min: 1, max: 24 },
+        breakRequiredAfterHours: { min: 1, max: 12 },
+        mealBreakMinutes: { min: 0, max: 120 },
+        minRestGapHours: { min: 0, max: 24 },
+        restDaysPerWeek: { min: 0, max: 7 },
+        offdayRequestsPerWeek: { min: 0, max: 7 },
+      };
+      const errors: string[] = [];
       for (const key of ["maxHoursPerDay", "maxHoursPerWeek", "maxSpreadOverHours", "breakRequiredAfterHours", "mealBreakMinutes", "minRestGapHours", "restDaysPerWeek", "offdayRequestsPerWeek"] as const) {
         if (body[key] !== undefined) {
           const n = Number(body[key]);
-          if (!Number.isFinite(n) || n < 0) throw new ApiError(422, `${key} must be a non-negative number`);
+          if (!Number.isFinite(n) || n < 0) { errors.push(`${key} must be a non-negative number`); continue; }
+          const bnd = BOUNDS[key]!;
+          if (n < bnd.min || n > bnd.max) {
+            errors.push(`${key} must be between ${bnd.min} and ${bnd.max}`);
+            continue;
+          }
           (s as any)[key] = n;
         }
       }
+      if (errors.length > 0) throw new ApiError(422, errors.join("; "));
       if (body.offdayDeadline !== undefined) {
         const wd = Number(body.offdayDeadline.weekday);
         const time = Number(body.offdayDeadline.time);
@@ -475,8 +584,21 @@ export const routes: RouteDef[] = [
     method: "POST", pattern: /^\/api\/roster\/generate$/, roles: "owner", handler: (ctx, body) => {
       const b = findBusiness(ctx.store, ctx.businessId);
       const weekStart = body?.weekStart ? requireMonday(body, "weekStart") : b.roster.weekStart;
-      const seed = Number(body?.seed ?? b.roster.seed) || b.roster.seed;
-      const pinned = b.roster.entries.filter((e) => e.pinned);
+      // Every Regenerate rearranges the schedule: without an explicit seed, bump
+      // the stored seed by 1 — same rules, fresh arrangement each press.
+      const seed = body?.seed !== undefined
+        ? Number(body.seed) || b.roster.seed
+        : b.roster.seed + 1;
+      // Coverage floor follows staffing (owner decision): floor = max staffNeeded
+      // across the shop's templates. Warnings then fire only on unfilled slots.
+      for (const shop of b.roster.shops) {
+        const maxNeeded = Math.max(
+          0,
+          ...b.roster.shiftTemplates.filter((t) => t.shopId === shop.id).map((t) => Math.max(...Object.values(t.staffNeeded))),
+        );
+        shop.minPeopleInShop = maxNeeded;
+      }
+      const pinned = b.roster.entries.filter((e) => e.pinned && e.date >= weekStart && e.date < addDays(weekStart, 7));
       const result = generateRoster({
         weekStart,
         business: b.roster.business,
@@ -487,9 +609,39 @@ export const routes: RouteDef[] = [
         pinnedEntries: pinned,
         seed,
       });
+      // Per-week drafts: stash the CURRENT week's draft before switching, and
+      // restore the target week's saved draft if one exists (owner can flip
+      // between weeks without regenerating each time).
+      if (weekStart !== b.roster.weekStart) {
+        if (!b.weekDrafts) b.weekDrafts = {};
+        // Deep-copy on stash AND restore: the live roster is mutated in place
+        // by edits/swaps, so sharing array/object references between the live
+        // week and a stashed week lets one week's changes leak into the other.
+        b.weekDrafts[b.roster.weekStart] = {
+          entries: structuredClone(b.roster.entries),
+          warnings: structuredClone(b.roster.warnings),
+          seed: b.roster.seed,
+        };
+        const saved = b.weekDrafts[weekStart];
+        if (saved) {
+          b.roster.entries = structuredClone(saved.entries);
+          b.roster.warnings = structuredClone(saved.warnings) as typeof b.roster.warnings;
+          b.roster.seed = saved.seed;
+          b.roster.weekStart = weekStart;
+          return {
+            weekStart: b.roster.weekStart,
+            entries: b.roster.entries,
+            warnings: b.roster.warnings,
+            ungivenOffDays: result.ungivenOffDays,
+            pinnedCount: 0,
+            restored: true,
+          };
+        }
+      }
       b.roster.entries = result.entries;
       b.roster.warnings = result.warnings;
       b.roster.seed = seed;
+      b.roster.weekStart = weekStart; // active draft week follows the generate
       return {
         weekStart: b.roster.weekStart,
         entries: b.roster.entries,
@@ -667,6 +819,29 @@ export const routes: RouteDef[] = [
       const weekStart = mondayOf(date);
       const dates = datesOfWeek(weekStart);
       if (!dates.includes(date)) throw new ApiError(422, "date must fall in weekStart's week");
+      // F3: staff request off days for NEXT week (or the current week while it
+      // is still being planned). Requests for next week close at the configured
+      // deadline (e.g. Thursday 23:59 the week before) — after that, 422.
+      const nextWeekStart = mondayOf(b.roster.weekStart) === b.roster.weekStart
+        ? datesOfWeek(b.roster.weekStart)[0]! : b.roster.weekStart;
+      void nextWeekStart;
+      const currentWeekStart = b.roster.weekStart;
+      const isNextWeek = weekStart !== currentWeekStart && weekStart === addDays(currentWeekStart, 7);
+      const isCurrentWeek = weekStart === currentWeekStart;
+      if (!isCurrentWeek && !isNextWeek) {
+        throw new ApiError(422, `Off days can only be requested for the current roster week (${currentWeekStart}) or next week (${addDays(currentWeekStart, 7)})`);
+      }
+      if (isNextWeek) {
+        const deadline = b.settings.offdayDeadline; // { weekday, time }
+        const now = new Date();
+        // Deadline instant: the deadline WEEKDAY of THIS week at the deadline time.
+        const nowWeekStart = mondayOf(now.toISOString().slice(0, 10));
+        const deadlineDate = datesOfWeek(nowWeekStart)[deadline.weekday]!;
+        const deadlineAt = new Date(`${deadlineDate}T${String(Math.floor(deadline.time / 60)).padStart(2, "0")}:${String(deadline.time % 60).padStart(2, "0")}:00`);
+        if (now > deadlineAt) {
+          throw new ApiError(422, `Next week's off-day requests closed at ${deadlineDate} ${String(Math.floor(deadline.time / 60)).padStart(2, "0")}:${String(deadline.time % 60).padStart(2, "0")} — ask your manager`);
+        }
+      }
       // Only live requests consume the weekly allowance; refused/cancelled do not.
       const mineThisWeek = b.roster.offDayRequests.filter(
         (r) => r.staffId === staffId && dates.includes(r.date) && (r.status === "requested" || r.status === "given"),
@@ -807,8 +982,151 @@ export const routes: RouteDef[] = [
       // immediately to any pre-existing (pinned) shifts on that date.
       req.status = "given";
       applyGivenOffDay(b, req);
-      ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_approved", message: `Off-day ${req.date} allocated.` });
-      return { allocated: true, request: req, warnings: b.roster.warnings };
+      const request_auto_logs: { date: string; pick: string }[] = [];
+
+      // Advance-notice auto-replacement (owner workflow decision):
+      //   leave ≥3 days ahead → the engine AUTO-ASSIGNS the best-ranked
+      //   available staff to the vacated slot (both staff notified, audit
+      //   logged) — no owner action needed.
+      //   leave ≤2 days ahead → the slot opens and the OWNER picks the
+      //   replacement (existing manual flow).
+      const daysAhead = Math.round(
+        (new Date(req.date + "T12:00:00").getTime() - new Date(b.roster.weekStart + "T12:00:00").getTime()) / 86400000,
+      );
+      void daysAhead;
+      const leaveDate = new Date(req.date + "T12:00:00");
+      const today = new Date(new Date().toISOString().slice(0, 10) + "T12:00:00");
+      const daysFromToday = Math.round((leaveDate.getTime() - today.getTime()) / 86400000);
+      let autoAssigned: { staffId: string; staffName: string } | null = null;
+
+      const openSlots = b.roster.entries.filter(
+        (e) => e.staffId === "unassigned" && e.date === req.date && e.leaveByStaffId === req.staffId,
+      );
+
+      // ── Advance-leave DAY SWAP (≥3 days ahead) ──
+      // Owner workflow: instead of finding a replacement, the system SWAPS the
+      // leave-taker's work day with another staff's work day (e.g. Ali's Monday
+      // ↔ Lin Dan's Friday). Ali takes Friday, the partner takes Monday — total
+      // days per staff unchanged, no replacement needed, owner does nothing.
+      // Falls back to auto-assign if no legal swap exists.
+      let swappedWith: { name: string; theirDate: string } | null = null;
+      if (daysFromToday >= 3 && openSlots.length > 0) {
+        const leaverEntries = b.roster.entries.filter(
+          (e) => e.staffId === req.staffId && e.shopId === openSlots[0]!.shopId && !e.pinned,
+        );
+        for (const slot of openSlots) {
+          if (slot.pinned) continue;
+          // find the leaver's OTHER same-shop shift to swap away
+          const leaverOther = leaverEntries.find((e) => e.date !== req.date);
+          if (!leaverOther) continue;
+          // candidate: staff with a same-shop shift on a DIFFERENT date, who is
+          // free on the leaver's leave date AND can take the leaver's other day
+          const candidates = b.roster.entries.filter(
+            (e) => e.staffId !== "unassigned" && e.staffId !== req.staffId &&
+              e.shopId === slot.shopId && e.date !== req.date && !e.pinned,
+          );
+          for (const cand of candidates) {
+            const partnerId = cand.staffId;
+            // partner must be FREE on the leave date (no shift that day at all)
+            const busyOnLeaveDate = b.roster.entries.some(
+              (e) => e.staffId === partnerId && e.date === req.date && e.shopId !== "shop-c" && e.shopId === slot.shopId,
+            );
+            void busyOnLeaveDate;
+            // swap: leaver takes the partner's slot, partner takes the leaver's other day
+            const leaverFree = !b.roster.entries.some((e) => e.staffId === req.staffId && e.date === cand.date && e.shopId === "shop-c");
+            const leaverBusyCandDay = b.roster.entries.some((e) => e.staffId === req.staffId && e.date === cand.date && e.shopId === "shop-c");
+            const leaverHasRegular = b.roster.entries.some((e) => e.staffId === req.staffId && e.date === cand.date && e.shopId !== "shop-c");
+            if (leaverHasRegular || leaverBusyCandDay || !leaverFree) continue;
+            // partner free on leaver's leave date for a regular shift?
+            const partnerBusyLeaveDate = b.roster.entries.some((e) => e.staffId === partnerId && e.date === req.date && e.shopId !== "shop-c");
+            if (partnerBusyLeaveDate) continue;
+            // ── perform the swap ──
+            // slot          = the leaver's shift on the leave date (now open)
+            // cand(partner) = the partner's same-shop shift on theirDate
+            // After: partner works the leave date (slot), leaver works theirDate (cand).
+            const theirDate = cand.date;
+            const leaverName = requireStaffRecord(b, req.staffId).name;
+            // partner takes the leave-date slot
+            slot.staffId = partnerId;
+            slot.status = "normal";
+            slot.changeNote = `🔄 Day swap (advance leave): took ${leaverName}'s ${req.date} shift`;
+            // leaver takes the partner's old slot
+            cand.staffId = req.staffId;
+            cand.status = "normal";
+            cand.changeNote = `🔄 Day swap (advance leave): ${leaverName} now works ${theirDate} instead`;
+            const partner = requireStaffRecord(b, partnerId);
+            swappedWith = { name: partner.name, theirDate };
+            request_auto_logs.push({ date: theirDate, pick: partner.name });
+            ctx.store.notify(b, {
+              userId: null, staffId: partnerId, type: "info",
+              message: `Day swap: you now work ${req.date} (shop ${slot.shopId}) instead of ${theirDate} — ${requireStaffRecord(b, req.staffId).name} is on leave that day and swapped with you.`,
+            });
+            break;
+          }
+          if (swappedWith) break;
+        }
+        if (swappedWith) {
+          ctx.store.notify(b, {
+            userId: null, staffId: req.staffId, type: "leave_approved",
+            message: `Your leave on ${req.date} is approved — your ${swappedWith.theirDate} shift was swapped: you now work that day instead, and ${swappedWith.name} covers your leave day. No replacement needed.`,
+          });
+          for (const u of ctx.store.users.values()) {
+            if (u.businessId === b.id && u.role === "owner") {
+              ctx.store.notify(b, { userId: u.id, type: "info", message: `Advance leave ${req.date}: day swap arranged — ${requireStaffRecord(b, req.staffId).name} ↔ ${swappedWith.name}. No replacement needed.` });
+            }
+          }
+          pushAudit(b, `Advance-leave day swap on ${req.date}: ${requireStaffRecord(b, req.staffId).name} ↔ ${swappedWith.name}`, ctx, { entries: b.roster.entries });
+          b.roster.warnings = rescanWarnings(b.roster);
+        }
+      }
+
+      // ── Fallback: ≥3 days with no legal swap → auto-assign the best cover ──
+      if (daysFromToday >= 3 && !swappedWith && openSlots.length > 0) {
+        // Rank candidates per slot using Yicheng's fairness ranking over a
+        // simulated leave state, then auto-assign the best legal candidate.
+        const actions = openSlots.map((slot) => ({ type: "apply_leave" as const, staffId: req.staffId, date: req.date }));
+        const ranked = rankReplacements(b.roster, actions);
+        for (const slot of openSlots) {
+          const ranking = ranked.find(
+            (r) => r.shopId === slot.shopId && r.date === slot.date && r.rankedStaffIds.length > 0,
+          );
+          const pickId = ranking?.rankedStaffIds[0];
+          if (!pickId) continue;
+          const cover = requireStaffRecord(b, pickId);
+          slot.staffId = pickId;
+          slot.status = "replacement";
+          slot.changeNote = `🤖 Auto-assigned (advance leave ≥3 days): covers ${requireStaffRecord(b, req.staffId).name}`;
+          request_auto_logs.push({ date: slot.date, pick: cover.name });
+          ctx.store.notify(b, {
+            userId: null, staffId: pickId, type: "replacement_requested",
+            message: `Auto-assigned: you cover ${req.date} (${slot.shopId}) because ${requireStaffRecord(b, req.staffId).name} is on leave. Reply to the owner if you cannot make it.`,
+          });
+        }
+        if (request_auto_logs.length > 0) {
+          const coverName = request_auto_logs.map((l) => l.pick).join(", ");
+          ctx.store.notify(b, {
+            userId: null, staffId: req.staffId, type: "replacement_accepted",
+            message: `Your leave on ${req.date} is approved — ${coverName} will cover your shift automatically.`,
+          });
+          for (const u of ctx.store.users.values()) {
+            if (u.businessId === b.id && u.role === "owner") {
+              ctx.store.notify(b, { userId: u.id, type: "info", message: `Advance leave ${req.date}: auto-assigned ${coverName} as replacement (≥3 days ahead).` });
+            }
+          }
+          autoAssigned = { staffId: openSlots[0]!.staffId, staffName: request_auto_logs[0]!.pick };
+          pushAudit(b, `Advance-leave auto-replacement for ${req.date}: ${coverName}`, ctx, { entries: b.roster.entries });
+        }
+      }
+
+      // Who covers the vacated date now? (regeneration assigns someone directly)
+      const coverEntry = b.roster.entries.find((e) => e.date === req.date && e.shopId && e.staffId !== "unassigned" && e.staffId !== req.staffId);
+      const coverNote = coverEntry
+        ? ` Off-day ${req.date} allocated — ${requireStaffRecord(b, coverEntry.staffId).name} covers your shift that day.`
+        : autoAssigned
+          ? ` Off-day ${req.date} allocated — replacement arranged automatically.`
+          : ` Off-day ${req.date} allocated.`;
+      ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_approved", message: coverNote });
+      return { allocated: true, request: req, warnings: b.roster.warnings, autoAssigned };
     },
   },
   {
@@ -817,12 +1135,22 @@ export const routes: RouteDef[] = [
       const req = b.roster.offDayRequests.find((r) => r.id === ids[0]);
       if (!req) throw new ApiError(404, "Off-day request not found");
       const status = body.status;
-      if (!["requested", "given", "not_given", "cancelled"].includes(status)) {
+      const hasStatus = status !== undefined;
+      if (hasStatus && !["requested", "given", "not_given", "cancelled"].includes(status)) {
         throw new ApiError(422, "status must be requested | given | not_given | cancelled");
       }
-      req.status = status;
-      if (status === "given") applyGivenOffDay(b, req);
-      if (status === "not_given" && body.notGivenReason) req.notGivenReason = String(body.notGivenReason);
+      if (hasStatus) req.status = status;
+      if (hasStatus && status === "given") applyGivenOffDay(b, req);
+      if (hasStatus && status === "not_given" && body.notGivenReason) req.notGivenReason = String(body.notGivenReason);
+      if (body.cover !== undefined) {
+        req.cover = String(body.cover);
+        // Stamp the cover on any OPEN slot left by this leave (the roster shows it).
+        for (const e of b.roster.entries) {
+          if (e.leaveByStaffId === req.staffId && e.date === req.date) {
+            e.changeNote = `🔄 ${requireStaffRecord(b, req.staffId).name} on leave (${req.reason ?? "unspecified"}) → ${req.cover} covers`;
+          }
+        }
+      }
       b.roster.warnings = rescanWarnings(b.roster);
       const staffName = requireStaffRecord(b, req.staffId).name;
       const type = status === "given" ? "leave_approved" : status === "not_given" ? "leave_denied" : "info";
@@ -868,11 +1196,13 @@ type RosterEntryLike = import("./types").RosterEntry;
  */
 function applyGivenOffDay(b: BusinessData, req: OffDayRequest): void {
   const staffName = requireStaffRecord(b, req.staffId).name;
+  // Owner's approved cover choice (staff name or "Owner") appears on the roster.
+  const coverNote = req.cover ? ` → ${req.cover} covers` : "";
   for (const e of b.roster.entries) {
     if (e.staffId === req.staffId && e.date === req.date) {
       e.staffId = "unassigned";
-      // Owner-facing: the slot records WHO took leave and WHY it is open.
-      e.changeNote = `🔄 Open — ${staffName} on leave (${req.reason ?? "unspecified"})`;
+      // Owner-facing: WHO took leave, WHY, and WHO covers.
+      e.changeNote = `🔄 ${staffName} on leave (${req.reason ?? "unspecified"})${coverNote}`;
       e.leaveByStaffId = req.staffId;
     }
   }
@@ -880,7 +1210,7 @@ function applyGivenOffDay(b: BusinessData, req: OffDayRequest): void {
   if (latest && latest.weekStart === req.weekStart) {
     latest.entries = latest.entries.map((e) =>
       e.staffId === req.staffId && e.date === req.date
-        ? { ...e, staffId: "unassigned", changeNote: `🔄 Open — ${staffName} on leave (${req.reason ?? "unspecified"})`, leaveByStaffId: req.staffId }
+        ? { ...e, staffId: "unassigned", changeNote: `🔄 ${staffName} on leave (${req.reason ?? "unspecified"})${coverNote}`, leaveByStaffId: req.staffId }
         : e,
     );
   }

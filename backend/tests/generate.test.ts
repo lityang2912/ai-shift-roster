@@ -26,8 +26,10 @@ function baseInput(): GenerateInput {
 
 /** 8 h/day × two shifts means each staff works at most one shift per day. */
 function hoursOf(entries: ReturnType<typeof generateRoster>["entries"], staffId: string) {
+  // Non-OT hours only — Shop C is OT and excluded from the caps (team decision).
+  const OT_SHOP = "shop-c";
   return entries
-    .filter((e) => e.staffId === staffId)
+    .filter((e) => e.staffId === staffId && e.shopId !== OT_SHOP)
     .reduce((s, e) => s + (e.end - e.start), 0) / 60;
 }
 
@@ -47,12 +49,19 @@ describe("generateRoster with sample data", () => {
     }
   });
 
-  it("never assigns more than one shift per staff per day", () => {
-    const seen = new Set<string>();
+  it("never assigns more than one REGULAR shift per staff per day (OT evening may follow)", () => {
+    // Day shift + Shop C evening OT on the same date is the allowed combo.
+    const perDay = new Map<string, { regular: number; ot: number }>();
     for (const e of result.entries) {
+      const kind = e.shopId === "shop-c" ? "ot" : "regular";
       const key = `${e.staffId}|${e.date}`;
-      expect(seen.has(key), `${key} duplicated`).toBe(false);
-      seen.add(key);
+      const rec = perDay.get(key) ?? { regular: 0, ot: 0 };
+      rec[kind]++;
+      perDay.set(key, rec);
+    }
+    for (const [key, rec] of perDay) {
+      expect(rec.regular, `${key} regular shifts`).toBeLessThanOrEqual(1);
+      expect(rec.ot, `${key} OT shifts`).toBeLessThanOrEqual(1);
     }
   });
 
@@ -159,6 +168,8 @@ describe("break rule 8 example from the spec", () => {
   it("rejects a break starting 18:00 (last stretch would be 4.5h→ actually start too late is fine but window edge)", () => {
     // 18:00 start leaves 22:00-18:30 = 3.5h after, but first stretch 15:30-18:00 = 2.5h... wait:
     // 15:30→18:00 is 2.5 h (ok) and 18:30→22:00 is 3.5 h (ok), so it IS legal — but 18:00+30=18:30 ≤ window end 18:00? No, 18:30 > 18:00 → outside window.
-    expect(legalBreakStarts(930, 1320, 960, 1080, rules)).toEqual([990, 1020, 1050]); // 16:30, 17:00, 17:30
+    // With the 60-minute meal break: window 960–1080 only fits starts ≤ 1020,
+    // and the after-break stretch (1320 − (start+60)) must be ≤ 300 → start ≥ 960.
+    expect(legalBreakStarts(930, 1320, 960, 1080, rules)).toEqual([960, 990, 1020]); // 16:00, 16:30, 17:00
   });
 });

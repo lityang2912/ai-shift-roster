@@ -65,7 +65,7 @@ describe("health", () => {
 
 describe("auth and seeded demo business", () => {
   it("logs in the SEED-provisioned demo owner with sample data", async () => {
-    const r = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } });
+    const r = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } });
     expect(r.status).toBe(200);
     expect(r.body.token).toBeTruthy();
     expect(r.body.user.role).toBe("owner");
@@ -83,7 +83,7 @@ describe("auth and seeded demo business", () => {
   });
 
   it("logs in and returns identity via /me (wrong password rejected)", async () => {
-    const login = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } });
+    const login = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } });
     expect(login.status).toBe(200);
     expect((await api("GET", "/api/auth/me", { token: login.body.token })).body.user.email).toBe("demo@shiftcover-test.local");
     expect((await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "wrong" } })).status).toBe(401);
@@ -100,7 +100,7 @@ describe("role permissions (server-side)", () => {
   let staffToken: string;
 
   beforeAll(async () => {
-    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } })).body.token;
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
     // Owner creates a staff account with a USERNAME login (V11).
     const staffRes = await api("POST", "/api/staff", {
       token: ownerToken,
@@ -144,7 +144,7 @@ describe("role permissions (server-side)", () => {
 describe("staff, branch, template, settings CRUD", () => {
   let ownerToken: string;
   beforeAll(async () => {
-    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } })).body.token;
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
   });
 
   it("creates, updates and removes staff", async () => {
@@ -193,7 +193,7 @@ describe("roster: generate, pin preservation, manual edit, draft/publish", () =>
   let pinnedEntryId: string;
 
   beforeAll(async () => {
-    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } })).body.token;
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
     staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
   });
 
@@ -223,7 +223,7 @@ describe("roster: generate, pin preservation, manual edit, draft/publish", () =>
     // invalid staff rejected
     expect((await api("PATCH", `/api/roster/draft/entries/${open.id}`, { token: ownerToken, body: { staffId: "ghost" } })).status).toBe(422);
     // add-entry validation
-    const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: "ali" } });
+    const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-full", date: draft.body.weekStart, staffId: "ali" } });
     expect([200, 409]).toContain(add.status); // 409 = hard-rule flagged, force available
     expect((await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "ghost", date: draft.body.weekStart } })).status).toBe(422);
   });
@@ -253,7 +253,7 @@ describe("off-day request → approval → replacement acceptance", () => {
   let staffStaffId: string;
 
   beforeAll(async () => {
-    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } })).body.token;
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
     staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
     const me = await api("GET", "/api/auth/me", { token: staffToken });
     staffStaffId = me.body.user.staffId;
@@ -265,11 +265,11 @@ describe("off-day request → approval → replacement acceptance", () => {
     let benEntry = draft.body.entries.find((e: any) => e.staffId === staffStaffId);
     if (!benEntry) {
       const add = await api("POST", "/api/roster/draft/entries", {
-        token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: staffStaffId },
+        token: ownerToken, body: { shiftTemplateId: "a-full", date: draft.body.weekStart, staffId: staffStaffId },
       });
       if (add.status === 409) {
         const forced = await api("POST", "/api/roster/draft/entries", {
-          token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: staffStaffId, force: true },
+          token: ownerToken, body: { shiftTemplateId: "a-full", date: draft.body.weekStart, staffId: staffStaffId, force: true },
         });
         benEntry = forced.body.entry;
       } else {
@@ -347,7 +347,7 @@ describe("V11 additions", () => {
   let staffToken: string;
 
   beforeAll(async () => {
-    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } })).body.token;
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
     staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
   });
 
@@ -374,7 +374,7 @@ describe("V11 additions", () => {
     const draft = await api("GET", "/api/roster/draft", { token: ownerToken });
     let benEntry = draft.body.entries.find((e: any) => e.staffId === benStaffId);
     if (!benEntry) {
-      const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-morning", date: draft.body.weekStart, staffId: benStaffId, force: true } });
+      const add = await api("POST", "/api/roster/draft/entries", { token: ownerToken, body: { shiftTemplateId: "a-full", date: draft.body.weekStart, staffId: benStaffId, force: true } });
       benEntry = add.body.entry;
     }
     const reqRes = await api("POST", "/api/offdays", { token: staffToken, body: { date: benEntry.date } });
@@ -420,7 +420,7 @@ describe("attendance, notifications, audit", () => {
   let staffToken: string;
 
   beforeAll(async () => {
-    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } })).body.token;
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
     staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
   });
 
@@ -458,12 +458,12 @@ describe("AI chat on shared state (owner-only)", () => {
   let ownerToken: string;
 
   beforeAll(async () => {
-    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } })).body.token;
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
   });
 
-  it("chat requires owner role and shared state is intact", async () => {
-    // Without an ILMU key the chat returns 503; the key IS configured in tests
-    // only if backend/.env exists — accept both outcomes.
+  it("chat requires owner role and shared state is intact", { timeout: 30000 }, async () => {
+    // With backend/.env present the chat calls the real ILMU LLM (slow, seconds);
+    // without it, the chat returns 503. Accept both outcomes.
     const chat = await api("POST", "/api/chat", { token: ownerToken, body: { message: "Remove Ali's Monday shift" } });
     expect([200, 503]).toContain(chat.status);
     const health = await api("GET", "/api/chat/health", { token: ownerToken });
@@ -490,7 +490,7 @@ describe("P3: swap, replacement cancel, attendance confirm, staff offday history
   let staffToken: string;
 
   beforeAll(async () => {
-    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } })).body.token;
+    ownerToken = (await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } })).body.token;
     staffToken = (await api("POST", "/api/auth/login", { body: { businessId: bizId, username: "benstaff", password: benTempPassword } })).body.token;
   });
 
@@ -565,7 +565,7 @@ describe("P3: swap, replacement cancel, attendance confirm, staff offday history
 
 describe("business data isolation", () => {
   it("cross-business staff ids never resolve — ids are businessId-scoped", async () => {
-    const otherLogin = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } });
+    const otherLogin = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } });
     const otherToken = otherLogin.body.token;
     const staff = await api("GET", "/api/staff", { token: otherToken });
     const target = staff.body.staff[0];

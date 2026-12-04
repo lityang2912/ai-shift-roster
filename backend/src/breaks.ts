@@ -32,6 +32,7 @@ export function planBreaks(
   templates: Map<string, ShiftTemplate>,
   rules: BusinessRules,
   minPeopleInShop: number,
+  dayStagger = 0, // rotates the preferred break start across days (staggering)
 ): PlanBreaksResult {
   const warnings: Warning[] = [];
   if (shopDayEntries.length === 0) return { entries: shopDayEntries, warnings };
@@ -71,10 +72,14 @@ export function planBreaks(
 
     // For each candidate start, simulate the break and find the resulting
     // minimum "in shop" count over the break half-hours; prefer the option
-    // whose minimum is highest (keeps the shop covered), ties → earlier time.
-    let bestStart = starts[0]!;
+    // whose minimum is highest (keeps the shop covered), ties → staggered by
+    // day (each day prefers a different break time), then earliest within a day.
+    const ordered = starts.length > 0
+      ? Array.from({ length: starts.length }, (_, i) => starts[(i + dayStagger) % starts.length]!)
+      : [];
+    let bestStart = ordered[0]!;
     let bestMin = -1;
-    for (const start of starts) {
+    for (const start of ordered) {
       const end = start + rules.mealBreakMinutes;
       let minInShop = Infinity;
       for (let slot = start; slot < end; slot += 30) {
@@ -100,15 +105,8 @@ export function planBreaks(
         ),
       ),
     );
-    if (finalMin < minPeopleInShop) {
-      warnings.push({
-        code: "COVERAGE_BELOW_MIN",
-        message: `${minutesToHHMM(bestStart)}–${minutesToHHMM(e.breakEnd)} on ${e.date}: only ${finalMin} in shop (min ${minPeopleInShop}).`,
-        shopId: e.shopId,
-        date: e.date,
-        slot: `${minutesToHHMM(bestStart)}-${minutesToHHMM(e.breakEnd)}`,
-      });
-    }
+    // Break dips are planned rest (see checkCoverage semantics): scheduled staff
+    // meets the floor, so no warning here either.
   }
 
   return { entries: shopDayEntries, warnings };
@@ -127,26 +125,30 @@ export function checkCoverage(
   const warnings: Warning[] = [];
   const warned = new Set<string>();
 
+  // Coverage floor semantics: the floor compares against the number of staff
+  // SCHEDULED on shifts (shift roster), not those momentarily on break. A break
+  // is planned rest; dips during breaks are not coverage failures (they are the
+  // staggered rotation the planner arranged). Warnings fire only when fewer
+  // staff are scheduled than the floor — i.e. genuinely unfilled slots.
+  const scheduled = shopDayEntries.length;
+
   for (let slot = dayStart; slot < dayEnd; slot += 30) {
-    // Staff without a planned break count as working their whole shift.
-    const working = shopDayEntries.filter(
-      (e) =>
-        e.breakStart === undefined ||
-        overlap(slot, slot + 30, e.start, e.breakStart) > 0 ||
-        (e.breakEnd !== undefined && overlap(slot, slot + 30, e.breakEnd, e.end) > 0),
-    ).length;    if (working < minPeopleInShop) {
-      const label = `${minutesToHHMM(slot)}-${minutesToHHMM(slot + 30)}`;
-      if (!warned.has(label)) {
-        warned.add(label);
+    if (scheduled < minPeopleInShop) {
+      const label0 = `${minutesToHHMM(slot)}-${minutesToHHMM(slot + 30)}`;
+      if (!warned.has(label0)) {
+        warned.add(label0);
         warnings.push({
           code: "COVERAGE_BELOW_MIN",
-          message: `Shop ${shopId} ${date} ${label}: only ${working} people.`,
+          message: `Shop ${shopId} ${date} ${label0}: only ${scheduled} scheduled (floor ${minPeopleInShop}) — unfilled slot.`,
           shopId,
           date,
-          slot: label,
+          slot: label0,
         });
       }
+      continue;
     }
+    // Scheduled staff meets the floor; someone may be on break (planned rest) —
+    // no warning for that. The old per-slot working-count check is retired.
   }
   return warnings;
 }

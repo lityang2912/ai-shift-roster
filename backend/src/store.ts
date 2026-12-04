@@ -34,6 +34,9 @@ export interface User {
   /** True when the account still uses an owner-issued temporary password. */
   mustChangePassword?: boolean;
   passwordHash: string;
+  /** Owner-visible plaintext copy (business decision: owner must be able to view
+   *  staff passwords on their card; the hash remains the auth source of truth). */
+  passwordPlain?: string;
   /** For staff users: link to the Staff record in the scheduling engine. */
   staffId?: string;
   createdAt: string;
@@ -112,6 +115,9 @@ export interface BusinessData {
   settings: BusinessRules;
   /** Shared draft roster state: Lityang's engine data + Yicheng's chat operate here. */
   roster: RosterState;
+  /** Draft snapshots for OTHER weeks (weekStart → entries/warnings), so the
+   * owner can switch weeks without losing each week's plan. */
+  weekDrafts: Record<string, { entries: RosterEntry[]; warnings: unknown[]; seed: number }>;
   published: PublishedRoster[]; // newest last
   replacements: ReplacementRequest[];
   attendance: AttendanceRecord[];
@@ -242,6 +248,14 @@ export class InMemoryStore {
   }
 
   /** Usernames are unique per business (staff login, V11). */
+  /** Rename a user's login username, keeping the lookup index in sync. */
+  renameUsername(user: User, newUsername: string): void {
+    if (user.username) this.usersByUsername.delete(`${user.businessId}:${user.username.toLowerCase()}`);
+    user.username = newUsername;
+    this.usersByUsername.set(`${user.businessId}:${newUsername.toLowerCase()}`, user);
+    this.save();
+  }
+
   findUserByUsername(businessId: string, username: string): User | undefined {
     const u = this.usersByUsername.get(`${businessId}:${username.toLowerCase()}`);
     return u && u.role === "staff" ? u : undefined;
@@ -250,7 +264,10 @@ export class InMemoryStore {
   /** All staff accounts with this username across every business (V13 login). */
   findByUsernameAcrossBusinesses(username: string): User[] {
     const key = username.toLowerCase();
-    return [...this.users.values()].filter((u) => u.role === "staff" && u.username?.toLowerCase() === key);
+    // Owners may log in by username too (e.g. seeded "admin"); a username that
+    // exists as both an owner and staff is resolved as two matches → the login
+    // flow asks for the businessId, which is safe disambiguation.
+    return [...this.users.values()].filter((u) => u.username?.toLowerCase() === key);
   }
 
   createUser(input: Omit<User, "id" | "createdAt" | "passwordHash"> & { password: string }): User {
@@ -258,6 +275,7 @@ export class InMemoryStore {
       ...input,
       id: this.newId("user"),
       passwordHash: hashPassword(input.password),
+      passwordPlain: input.password,
       createdAt: new Date().toISOString(),
     };
     this.users.set(user.id, user);
@@ -311,6 +329,7 @@ export class InMemoryStore {
       attendance: [],
       notifications: [],
       audit: [],
+      weekDrafts: {},
     };
     this.businesses.set(business.id, business);
     this.save();

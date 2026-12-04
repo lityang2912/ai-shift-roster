@@ -17,7 +17,7 @@ export interface Staff {
   active: boolean;
   removedAt?: string | null;
 }
-export interface PortalAccount { username: string; email: string }
+export interface PortalAccount { username: string; email: string; password?: string }
 export interface StaffListResponse { staff: (Staff & { portalAccount?: PortalAccount | null })[]; businessId: string; businessName: string }
 
 
@@ -250,7 +250,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     method,
     headers: {
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      // Never attach a (possibly stale) token to auth endpoints — a leftover
+      // token from a previous session must not interfere with logging in.
+      ...(token && !path.startsWith("/api/auth/") ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -277,7 +279,11 @@ const DEL = <T,>(p: string) => request<T>("DELETE", p);
 
 export const api = {
   // auth
-  loginOwner: (email: string, password: string) => POST<AuthResponse>("/api/auth/login", { email, password }),
+  loginOwner: (email: string, password: string) =>
+    // "admin" username shorthand: the seeded owner logs in with username admin/admin123.
+    email.includes("@")
+      ? POST<AuthResponse>("/api/auth/login", { email, password })
+      : POST<AuthResponse>("/api/auth/login", { username: email, password }),
   loginStaff: (username: string, password: string, businessId?: string) => POST<AuthResponse>("/api/auth/login", { username, password, ...(businessId ? { businessId } : {}) }),
   me: () => GET<{ user: UserInfo; business: { id: string; name: string; weekStart: string } }>("/api/auth/me"),
   changePassword: (currentPassword: string, newPassword: string) => POST<{ ok: boolean }>("/api/auth/change-password", { currentPassword, newPassword }),
@@ -304,7 +310,7 @@ export const api = {
 
   // roster
   draft: () => GET<DraftRoster>("/api/roster/draft"),
-  generate: (seed?: number) => POST<{ weekStart: string; entries: RosterEntry[]; warnings: Warning[]; pinnedCount: number; ungivenOffDays?: { requestId: string; staffId: string; date: string; reason: string }[] }>("/api/roster/generate", seed !== undefined ? { seed } : {}),
+  generate: (seed?: number, weekStart?: string) => POST<{ weekStart: string; entries: RosterEntry[]; warnings: Warning[]; pinnedCount: number; restored?: boolean; ungivenOffDays?: { requestId: string; staffId: string; date: string; reason: string }[] }>("/api/roster/generate", { ...(seed !== undefined ? { seed } : {}), ...(weekStart ? { weekStart } : {}) }),
   addEntry: (b: { shiftTemplateId: string; date: string; staffId?: string; force?: boolean }) => POST<{ entry: RosterEntry; warnings: Warning[] }>("/api/roster/draft/entries", b),
   editEntry: (id: string, b: { staffId?: string; shiftTemplateId?: string; date?: string; pinned?: boolean }) => PATCH<{ entry: RosterEntry; warnings: Warning[] }>(`/api/roster/draft/entries/${id}`, b),
   removeEntry: (id: string) => DEL<{ removed: string; warnings: Warning[] }>(`/api/roster/draft/entries/${id}`),
@@ -315,6 +321,7 @@ export const api = {
   // off-days
   offdays: () => GET<{ requests: OffDayRequest[] }>("/api/offdays"),
   allocateOffday: (id: string) => POST<{ allocated: boolean; request: OffDayRequest; warnings: Warning[] }>(`/api/offdays/${id}/allocate`),
+  patchOffday: (id: string, b: { cover?: string; status?: string }) => PATCH<{ request: OffDayRequest }>(`/api/offdays/${id}`, b),
   // Staff: request an off day (F9, optional reason category) then attach proof files.
   requestOffday: (date: string, opts: { note?: string; reason?: LeaveReason } = {}) =>
     POST<{ request: OffDayRequest }>("/api/offdays", { date, note: opts.note, reason: opts.reason }),

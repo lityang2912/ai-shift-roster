@@ -45,7 +45,7 @@ describe("candidates endpoint (ported from Lityang's serve.ts)", () => {
 
   beforeAll(async () => {
     const reg = await api("POST", "/api/auth/login", {
-      body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" },
+      body: { email: "demo@shiftcover-test.local", password: "admin123" },
     });
     if (reg.status !== 200) throw new Error(`demo login failed: ${reg.status} ${JSON.stringify(reg.body)}`);
     token = reg.body.token;
@@ -71,14 +71,15 @@ describe("candidates endpoint (ported from Lityang's serve.ts)", () => {
   });
 
   it("flags off-day conflicts as violations", async () => {
-    // Ali has allowed shops [shop-a, shop-b]; asking shop-c should violate
+    // Everyone may work all shops now; instead verify an off-day conflict:
+    // the seeded demo request (siti on 2026-12-12) must flag OFFDAY_CONFLICT.
     const r = await api("POST", "/api/roster/candidates", {
       token,
-      body: { date: "2026-12-07", shopId: "shop-c", start: 540, end: 930 },
+      body: { date: "2026-12-12", shopId: "shop-a", start: 600, end: 1140 },
     });
-    const ali = r.body.candidates.find((c: any) => c.staffId === "ali");
-    expect(ali).toBeTruthy();
-    expect(ali.violations).toContain("NOT_ALLOWED_SHOP");
+    const siti = r.body.candidates.find((c: any) => c.staffId === "siti");
+    expect(siti).toBeTruthy();
+    expect(siti.violations).toContain("OFFDAY_CONFLICT");
   });
 
   it("validates input", async () => {

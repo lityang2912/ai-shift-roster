@@ -15,7 +15,6 @@ import { SettingsPage } from "./pages/Settings";
 import { PortalPage } from "./pages/Portal";
 import { AiAssistantPage } from "./pages/AiAssistant";
 import { LeavePage } from "./pages/Leave";
-import { HistoryPage } from "./pages/History";
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -52,7 +51,6 @@ export default function App() {
         <Route path="/staff" element={<StaffPage />} />
         <Route path="/branches" element={<BranchesPage />} />
         <Route path="/leave" element={<LeavePage />} />
-        <Route path="/history" element={<HistoryPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
 

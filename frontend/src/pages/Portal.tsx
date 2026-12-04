@@ -1,16 +1,15 @@
 // Staff portal — mobile-first. Own published shifts, today's shift, team
 // roster, off-day request history with allocation outcomes, replacement
-// requests (accept/decline), attendance, published WhatsApp export.
+// requests (accept/decline), published roster.
 // Drafts and other staff's private records are never visible (server-enforced).
 
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CalendarDays, CalendarPlus, Check, ClipboardList, Download, LogOut, Paperclip, RefreshCw, Send, Users, X,
+  CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
-import { api, friendlyError, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
+import { api, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
 import { useAuth } from "../auth";
-import { whatsappShareUrl } from "../export";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, hhmm, Loading,
   useAction, useEffectOnce, useToast,
@@ -19,7 +18,6 @@ import {
 interface PortalData {
   roster: { weekStart: string; publishedAt: string; entries: RosterEntry[] } | null;
   replacements: ReplacementRequest[];
-  attendance: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[];
   offdays: OffDayRequest[];
 }
 
@@ -28,27 +26,22 @@ export function PortalPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<PortalData | null>(null);
   const [loading, setLoading] = useState(true);
-  // Per-card loading on manual refresh: cards keep their content and dim
-  // instead of the whole page collapsing to a spinner (avoids layout jump).
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<{ request: ReplacementRequest; action: "accept" | "decline" } | null>(null);
   const [busy, setBusy] = useState(false);
-  const toast = useToast();
+
   const run = useAction();
 
-  const load = useCallback(async (isRefresh = false) => {
+  const load = useCallback(async () => {
     setError("");
-    if (isRefresh) setRefreshing(true); // dim content, keep layout (no flash)
     try {
-      const [roster, replacements, attendance, offdays] = await Promise.all([
+      const [roster, replacements, offdays] = await Promise.all([
         api.portalRoster().catch(() => null),
         api.portalReplacements(),
-        api.portalAttendance().catch(() => ({ records: [] })),
         api.portalOffdays().catch(() => ({ requests: [] })),
       ]);
-      setData({ roster, replacements: replacements.requests, attendance: attendance.records, offdays: offdays.requests });
-    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); setRefreshing(false); }
+      setData({ roster, replacements: replacements.requests, offdays: offdays.requests });
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load portal"); } finally { setLoading(false); }
   }, []);
   useEffectOnce(() => { void load(); });
 
@@ -62,12 +55,6 @@ export function PortalPage() {
     setBusy(false);
     if (ok) setConfirm(null);
   };
-
-  const copyRoster = () => run(async () => {
-    const r = await api.whatsappPublished();
-    await navigator.clipboard.writeText(r.text);
-    toast("info", "Published roster copied — paste into WhatsApp");
-  });
 
   if (loading) return <Loading />;
   if (error) return <div className="mx-auto max-w-2xl p-6"><ErrorState message={error} onRetry={load} /></div>;
@@ -91,9 +78,7 @@ export function PortalPage() {
           </div>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => { void load(true); }} disabled={refreshing} aria-label="Refresh portal data">
-            <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
-          </Button>
+          <Button variant="secondary" onClick={() => { void load(); }}><RefreshCw size={14} /></Button>
           <Button variant="ghost" onClick={() => { logout(); navigate("/staff-login"); }}><LogOut size={14} /> Log out</Button>
         </div>
       </header>
@@ -189,7 +174,7 @@ export function PortalPage() {
       )}
 
       {/* Request an off day (F9: optional reason + MC/proof attachment) */}
-      <OffDayRequestForm onDone={() => load(true)} />
+      <OffDayRequestForm onDone={load} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
 
       {/* Off-day requests (engine allocation outcomes) */}
       <Card title="My off-day requests">
@@ -222,40 +207,6 @@ export function PortalPage() {
         <p className="mt-2 text-[11px] text-slate-400">Allocation happens automatically when the roster is generated — no approval needed.</p>
       </Card>
 
-      {/* Attendance */}
-      <Card title={<span className="flex items-center gap-2"><ClipboardList size={14} /> My attendance</span>}>
-        {data.attendance.length === 0 ? (
-          <EmptyState title="No attendance records" />
-        ) : (
-          <table aria-label="My attendance" className="w-full text-sm">
-            <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Date</th><th>Status</th><th>Check-in</th><th>Check-out</th></tr></thead>
-            <tbody>
-              {data.attendance.map((a) => (
-                <tr key={a.id} className="border-t border-slate-100">
-                  <td className="py-1.5">{a.date}</td>
-                  <td><Badge tone={a.status === "present" ? "green" : a.status === "late" ? "amber" : a.status === "absent" ? "red" : "navy"}>{a.status.replace("_", " ")}</Badge></td>
-                  <td>{a.checkIn ?? "—"}</td>
-                  <td>{a.checkOut ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
-
-      {/* Export */}
-      <Card title="Downloads">
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={copyRoster}><Download size={13} /> Copy roster (WhatsApp)</Button>
-          {data.roster && (
-            <a href={whatsappShareUrl("My ShiftCover roster")} target="_blank" rel="noreferrer">
-              <Button variant="success"><Download size={13} /> Share via WhatsApp</Button>
-            </a>
-          )}
-        </div>
-        <p className="mt-2 text-[11px] text-slate-400">Nothing is sent automatically — you choose the chat and confirm before sending.</p>
-      </Card>
-
       <ConfirmDialog
         open={confirm !== null} busy={busy}
         title={confirm?.action === "accept" ? "Accept replacement?" : "Decline replacement?"}
@@ -269,7 +220,9 @@ export function PortalPage() {
 }
 
 // ── Off-day request form (F9: reason category + optional MC/proof upload) ────
-function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
+function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; myShifts: RosterEntry[] }) {
+  // Staff pick WHICH SHIFT they need off (their own scheduled shifts), not a
+  // raw date — clearer and prevents requesting a day they don't work.
   const [date, setDate] = useState("");
   const [reason, setReason] = useState<string>("Sick/MC");
   const [note, setNote] = useState("");
@@ -281,7 +234,7 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
-    if (!date) { setFormError("Pick the day you need off."); return; }
+    if (!date) { setFormError("Choose which shift you need off."); return; }
     setSubmitting(true);
     try {
       const res = await api.requestOffday(date, { reason: reason as LeaveReason, note: note || undefined });
@@ -290,7 +243,7 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
       setDate(""); setNote(""); setFile(null);
       await onDone();
     } catch (err) {
-      setFormError(friendlyError(err));
+      setFormError(err instanceof Error ? err.message : "Request failed");
     } finally {
       setSubmitting(false);
     }
@@ -301,9 +254,20 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
       <form onSubmit={submit} className="space-y-2.5 text-sm">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label className="block">
-            <span className="mb-1 block text-xs font-medium text-slate-600">Day off</span>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            <span className="mb-1 block text-xs font-medium text-slate-600">Which shift do you need off?</span>
+            <select value={date} onChange={(e) => setDate(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500">
+              <option value="">Choose your shift…</option>
+              {myShifts
+                .slice()
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .map((e) => (
+                  <option key={e.id} value={e.date}>
+                    {dayName(e.date)} {e.date.slice(5)} · {hhmm(e.start)}–{hhmm(e.end)}
+                  </option>
+                ))}
+            </select>
+            {myShifts.length === 0 && <span className="mt-1 block text-[11px] text-slate-400">No shifts scheduled this week.</span>}
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-slate-600">Reason</span>
@@ -342,5 +306,3 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
     </Card>
   );
 }
-
-

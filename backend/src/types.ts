@@ -36,6 +36,8 @@ export interface Shop {
   openingHours: Record<Weekday, { open: MinuteOfDay; close: MinuteOfDay }>;
   /** Every 30-min slot must have at least this many people working (not on break). */
   minPeopleInShop: number;
+  /** Overtime shop: hours worked here are excluded from daily/weekly hour caps. */
+  ot?: boolean;
   /** Rule overrides inherited from business level. */
   rules?: Partial<BusinessRules>;
   removedAt?: string | null;
@@ -113,6 +115,8 @@ export interface OffDayRequest {
   alternativeDate?: string | null;
   /** F9: MC/letter files. Private: only the owner can fetch them. */
   attachments?: LeaveAttachment[];
+  /** Owner's approved cover choice: who takes over that day (staff name or "Owner"). */
+  cover?: string;
 }
 
 export type EntryStatus = "normal" | "on_leave" | "replacement";
@@ -147,6 +151,7 @@ export interface Warning {
     | "REST_DAYS_VIOLATION"
     | "BREAK_VIOLATION"
     | "OFFDAY_CONFLICT"
+    | "OT_REQUIRES_DAY_SHIFT"
     | "UNAVAILABLE_CONFLICT"
     | "FIXED_OFF_DAY"
     | "NOT_ALLOWED_SHOP"

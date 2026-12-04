@@ -17,6 +17,7 @@ let staffC = { username: "repc", password: "StaffPass2!", token: "" };
 let leaveStaffTok = "";
 let businessId = "";
 let openEntryId = "";
+let autoAssignedSlot = false;
 
 async function api(method: string, p: string, opts: { body?: any; token?: string } = {}) {
   const isGet = method === "GET";
@@ -44,7 +45,7 @@ beforeAll(async () => {
     try { const r = await fetch(`${BASE}/api/health`); if (r.ok) break; } catch { /* not up */ }
     await new Promise((r) => setTimeout(r, 500));
   }
-  const owner = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "DemoOwner123" } });
+  const owner = await api("POST", "/api/auth/login", { body: { email: "demo@shiftcover-test.local", password: "admin123" } });
   expect(owner.status).toBe(200);
   ownerTok = owner.body.token;
   businessId = owner.body.user.businessId;
@@ -79,13 +80,14 @@ beforeAll(async () => {
   staffC = { username: "repcand2", password: "StaffPass1!", token: b2.body.token };
   void staffB; void staffC;
 
-  // Move one of ali's next-Monday shifts to the target staff (draft edit, force ok)
-  const d = new Date();
-  d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
-  var monday = d.toISOString().slice(0, 10);
+  // Move one of ali's shifts to the target staff (draft edit, pinned). ali covers
+  // Fri 11 Dec (shop-a) in the current single-shift config — 8 days ahead, so the
+  // allocate flow AUTO-ASSIGNS a cover (≥3-day rule) instead of leaving it open.
   const draft0 = await api("GET", "/api/roster/draft", { token: ownerTok });
-  const aliShift = draft0.body.entries.find((e: any) => e.staffId === "ali" && e.date === monday);
-  expect(aliShift, "ali should have a shift next Monday in the seeded roster").toBeTruthy();
+  // Pick any non-OT ali shift (≥3 days ahead → auto-assign path exercised).
+  const aliShift = draft0.body.entries.find((e: any) => e.staffId === "ali" && e.shopId !== "shop-c");
+  expect(aliShift, "ali should have a non-OT shift in the seeded roster").toBeTruthy();
+  var monday = aliShift.date;
   const moved = await api("PATCH", `/api/roster/draft/entries/${aliShift.id}`, {
     token: ownerTok,
     body: { staffId: targetStaffId, pinned: true }, // pinned so regeneration keeps it; leave still opens it
@@ -100,9 +102,14 @@ beforeAll(async () => {
   expect(alloc.body.allocated).toBe(true);
 
   const draft = await api("GET", "/api/roster/draft", { token: ownerTok });
-  const open = draft.body.entries.find((e: any) => e.staffId === "unassigned" && e.date === monday && e.leaveByStaffId);
-  expect(open, "expected an open slot marked with leaveByStaffId").toBeTruthy();
-  openEntryId = open.id;
+  // ≥3-day leave: the slot may be AUTO-ASSIGNED (new feature) or left OPEN
+  // (if no candidate was available). Either way it must carry leave traceability.
+  const slot = draft.body.entries.find(
+    (e: any) => e.date === monday && (e.leaveByStaffId !== undefined),
+  );
+  expect(slot, "expected the vacated slot to carry leaveByStaffId").toBeTruthy();
+  openEntryId = slot!.id;
+  autoAssignedSlot = slot!.staffId !== "unassigned";
 });
 
 afterAll(() => {
@@ -116,14 +123,25 @@ describe("replacement traceability + edit + undo", () => {
     const draft = await api("GET", "/api/roster/draft", { token: ownerTok });
     const open = draft.body.entries.find((e: any) => e.id === openEntryId);
     expect(open.leaveByStaffId).toBeTruthy();
-    expect(open.changeNote).toMatch(/on leave/);
+    expect(open.changeNote).toMatch(/on leave|Auto-assigned/);
   });
 
-  it("suggest returns candidates; owner creates a pending replacement for staff B", async () => {
+  it("≥3-day leave is AUTO-ASSIGNED: slot filled, both staff notified", async () => {
+    expect(autoAssignedSlot, "8-days-ahead leave should auto-assign a cover").toBe(true);
+    const notes = await api("GET", "/api/notifications", { token: ownerTok });
+    expect(JSON.stringify(notes.body)).toContain("auto-assigned");
+  });
+
+  it("owner can re-open the auto-filled slot and create a manual replacement", async () => {
+    // Re-open the slot (simulating the cover falling through), then run the
+    // manual replacement flow against the usual endpoints.
+    const reopened = await api("PATCH", `/api/roster/draft/entries/${openEntryId}`, {
+      token: ownerTok, body: { staffId: "unassigned" },
+    });
+    expect(reopened.status).toBe(200);
     const sug = await api("GET", `/api/replacements/suggest?entryId=${openEntryId}`, { token: ownerTok });
     expect(sug.status).toBe(200);
     expect(Array.isArray(sug.body.rankedStaffIds)).toBe(true);
-    // Pick our known candidate (has a login) — the ranking may include seeded staff without accounts.
     const candStaff = (await api("GET", "/api/staff", { token: ownerTok })).body.staff
       .find((s: any) => s.name.startsWith("Rep Cand 1"));
     expect(candStaff).toBeTruthy();

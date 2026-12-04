@@ -23,3 +23,20 @@ body { @apply bg-slate-100 text-navy-900 font-sans antialiased; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   @apply outline-2 outline-offset-1 outline-navy-500;
 }
+
+/* ── Mode-switch transitions (AI ↔ Manual) ───────────────────────────────── */
+@keyframes page-fade-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes float-rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.9); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.page-fade { animation: page-fade-in 280ms cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+.float-rise { animation: float-rise 320ms cubic-bezier(0.22, 0.61, 0.36, 1) 120ms both; }
+
+/* Respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .page-fade, .float-rise { animation: none; }
+}

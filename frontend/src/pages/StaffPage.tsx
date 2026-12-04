@@ -2,23 +2,47 @@
 // credentials, availability and branch permissions. Uses existing staff APIs.
 
 import { useCallback, useState } from "react";
-import { KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
-import { api, friendlyError, type Branch, type Staff } from "../api";
+import { ClipboardList, Eye, KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
+import { api, friendlyError, type Branch, type OffDayRequest, type PortalAccount, type Staff } from "../api";
 import {
-  Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, hhmm, Input,
+  Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field, hhmm, Input,
   Loading, Modal, Select, useAction, useEffectOnce, useToast,
 } from "../ui";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function StaffPage() {
-  const [staff, setStaff] = useState<(Staff & { portalAccount?: { username: string; email: string } | null })[]>([]);
+  const [staff, setStaff] = useState<(Staff & { portalAccount?: PortalAccount | null })[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [edit, setEdit] = useState<Staff | null>(null);
+  const [offdays, setOffdays] = useState<OffDayRequest[]>([]);
+  const [leaveDetail, setLeaveDetail] = useState<Staff | null>(null); // staff whose leave records are shown
+  const [replaceFor, setReplaceFor] = useState<OffDayRequest | null>(null); // pending approval → pick replacement
+  const [replaceBusy, setReplaceBusy] = useState(false);
+  const [accountEdit, setAccountEdit] = useState<(Staff & { portalAccount?: PortalAccount | null }) | null>(null);
+  const toast = useToast();
+
+  // Approve: the engine allocates the leave (regenerates the day's cover),
+  // and the owner's replacement choice is recorded on the request.
+  const doApprove = async (r: OffDayRequest, coverName: string) => {
+    setReplaceBusy(true);
+    try {
+      const res = await api.allocateOffday(r.id);
+      // The engine records the chosen cover as the leave's covering note.
+      await api.patchOffday(r.id, { cover: coverName });
+      await load();
+      setReplaceFor(null); setLeaveDetail(null);
+      toast("success", res.allocated
+        ? `Leave approved — ${coverName} covers ${r.date}. The roster now shows both.`
+        : `Engine could not fully honour ${r.date} (see roster warnings)`);
+    } catch (e) {
+      toast("error", friendlyError(e));
+    } finally { setReplaceBusy(false); }
+  };
   const [addOpen, setAddOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<Staff | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,9 +53,10 @@ export function StaffPage() {
   const load = useCallback(async () => {
     setError("");
     try {
-      const [s, b] = await Promise.all([api.staff(), api.branches()]);
+      const [s, b, od] = await Promise.all([api.staff(), api.branches(), api.offdays().catch(() => ({ requests: [] as OffDayRequest[] }))]);
       setStaff(s.staff);
       setBranches(b.branches);
+      setOffdays(od.requests);
     } catch (e) { setError(e instanceof Error ? e.message : "Failed to load staff"); } finally { setLoading(false); }
   }, []);
   useEffectOnce(() => { void load(); });
@@ -93,12 +118,22 @@ export function StaffPage() {
                     <p className="font-semibold text-navy-800">{s.name}</p>
                     <p className="text-xs text-slate-500">{s.phone || "no phone"}</p>
                     {s.portalAccount ? (
-                      <button
-                        className="mt-1 flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
-                        onClick={async () => { await navigator.clipboard.writeText(s.portalAccount!.username).catch(() => {}); }}
-                        title="Click to copy the portal username">
-                        <KeyRound size={11} /> Portal: <code className="rounded bg-slate-100 px-1">{s.portalAccount.username}</code>
-                      </button>
+                      <>
+                        <button
+                          className="mt-1 flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
+                          onClick={async () => { await navigator.clipboard.writeText(s.portalAccount!.username).catch(() => {}); }}
+                          title="Click to copy the portal username">
+                          <KeyRound size={11} /> Portal: <code className="rounded bg-slate-100 px-1">{s.portalAccount.username}</code>
+                        </button>
+                        {s.portalAccount.password !== undefined && s.portalAccount.password !== "" ? (
+                          <button
+                            className="mt-0.5 flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
+                            onClick={async () => { await navigator.clipboard.writeText(s.portalAccount!.password ?? "").catch(() => {}); }}
+                            title="Click to copy the password">
+                            <Eye size={11} /> Password: <code className="rounded bg-slate-100 px-1">{s.portalAccount.password}</code>
+                          </button>
+                        ) : null}
+                      </>
                     ) : (
                       <p className="mt-1 text-[11px] text-slate-400">no portal account — create one when adding staff via AI or Edit</p>
                     )}
@@ -118,6 +153,12 @@ export function StaffPage() {
                   )}
                 </dl>
                 <div className="flex flex-wrap gap-1.5">
+                  <Button variant="secondary" onClick={() => setLeaveDetail(s)}>
+                    <ClipboardList size={13} /> Leave {(() => { const n = offdays.filter((r) => r.staffId === s.id).length; return n > 0 ? `(${n})` : ""; })()}
+                  </Button>
+                  <Button variant="secondary" onClick={() => setAccountEdit(s)} title="Edit username / password / email">
+                    <KeyRound size={13} /> Login
+                  </Button>
                   <Button variant="secondary" onClick={() => setEdit(s)}>Edit</Button>
                   <Button variant={s.active ? "danger" : "success"} onClick={() => toggleActive(s)}>
                     {s.active ? <><UserMinus size={13} /> Deactivate</> : <><UserPlus size={13} /> Activate</>}
@@ -129,6 +170,72 @@ export function StaffPage() {
           ))}
         </div>
       )}
+
+      {/* Leave records per staff — approve here, choosing the replacement
+          (another staff member, or the owner covers personally). */}
+      <Modal open={leaveDetail !== null} title={leaveDetail ? `${leaveDetail.name} — leave records` : ""} onClose={() => { setLeaveDetail(null); setReplaceFor(null); }} wide>
+        {leaveDetail && (() => {
+          const records = offdays.filter((r) => r.staffId === leaveDetail.id);
+          if (records.length === 0) return <EmptyState title="No leave records" hint="This staff member has not applied for any off days or leave." />;
+          return (
+            <div className="space-y-2">
+              {records.map((r) => (
+                <div key={r.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-medium text-navy-800">{dayName(r.date)} {r.date.slice(5)}</span>
+                      {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
+                      {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
+                      {(r.attachments?.length ?? 0) > 0 && <span className="ml-2 text-[11px] text-sky-700">📎 {r.attachments!.length} file(s)</span>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {r.status === "requested" ? (
+                        <Button variant="success" onClick={() => setReplaceFor(r)}>Approve → choose replacement</Button>
+                      ) : (
+                        <Badge tone={r.status === "given" ? "green" : r.status === "not_given" ? "red" : "grey"}>{r.status}</Badge>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* Replacement picker: another staff member OR the owner covers personally */}
+      <Modal open={replaceFor !== null} title={replaceFor ? `Who covers ${replaceFor.date}?` : ""} onClose={() => setReplaceFor(null)}>
+        {replaceFor && (
+          <div className="space-y-2 text-sm">
+            <p className="text-xs text-slate-500">
+              {staff.find((x) => x.id === replaceFor.staffId)?.name} is on leave {replaceFor.date}
+              {replaceFor.reason ? ` (${replaceFor.reason})` : ""}. Pick who takes over the shifts that day —
+              or cover them yourself.
+            </p>
+            <div className="max-h-64 space-y-1 overflow-y-auto">
+              {staff.filter((x) => x.active && x.id !== replaceFor.staffId).map((x) => (
+                <button key={x.id}
+                  onClick={() => doApprove(replaceFor, x.name)}
+                  disabled={replaceBusy}
+                  className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-left hover:border-navy-400 hover:bg-navy-50 disabled:opacity-50">
+                  <span className="font-medium text-navy-800">{x.name}</span>
+                  <span className="text-[11px] text-slate-400">staff</span>
+                </button>
+              ))}
+              <button
+                onClick={() => doApprove(replaceFor, "Owner (you)")}
+                disabled={replaceBusy}
+                className="flex w-full items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left hover:border-amber-400 disabled:opacity-50">
+                <span className="font-medium text-amber-900">👑 Owner covers (you)</span>
+                <span className="text-[11px] text-amber-700">personal</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Account editor: change username / password / email, or create the login */}
+      <AccountEditModal staff={accountEdit} onClose={() => setAccountEdit(null)} reload={load} />
 
       <StaffFormModal open={addOpen} staff={null} branches={branches} onClose={() => setAddOpen(false)} reload={load} onCredentials={setCredentials} />
       <StaffFormModal open={edit !== null} staff={edit} branches={branches} onClose={() => setEdit(null)} reload={load} onCredentials={setCredentials} />
@@ -154,7 +261,6 @@ export function StaffPage() {
     </div>
   );
 }
-
 function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials }: {
   open: boolean; staff: Staff | null; branches: Branch[]; onClose: () => void;
   reload: () => Promise<void>; onCredentials: (c: { username: string; tempPassword: string }) => void;
@@ -315,3 +421,82 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
   );
 }
 
+
+// ── Account editor: owner sets/changes the staff member's login credentials ──
+function AccountEditModal({ staff, onClose, reload }: {
+  staff: (Staff & { portalAccount?: PortalAccount | null }) | null;
+  onClose: () => void; reload: () => Promise<void>;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const toast = useToast();
+  const isNew = staff !== null && !staff.portalAccount;
+
+  // Re-initialize whenever the target staff changes (or the modal re-opens):
+  // unsaved edits on one card must NOT leak into another staff's editor.
+  const [lastKey, setLastKey] = useState("");
+  const key = `${staff !== null}-${staff?.id ?? "none"}`;
+  if (key !== lastKey) {
+    setLastKey(key);
+    setErr("");
+    setUsername(staff?.portalAccount?.username ?? "");
+    setEmail(staff?.portalAccount?.email ?? "");
+    // Prefill with the current password so the owner can view and edit it
+    // directly (stored readable per business decision).
+    setPassword(staff?.portalAccount?.password ?? "");
+  }
+
+  const submit = async () => {
+    if (!staff) return;
+    setErr("");
+    if (isNew && !username.trim()) { setErr("Username is required to create a login."); return; }
+    if (username.trim() && !/^[a-zA-Z0-9._-]{3,40}$/.test(username.trim())) { setErr("Username must be 3-40 chars: letters, digits, . _ -"); return; }
+    if (password && password.length < 8) { setErr("Password must be at least 8 characters."); return; }
+    setBusy(true);
+    try {
+      await api.updateStaff(staff.id, {
+        account: {
+          ...(username.trim() ? { username: username.trim() } : {}),
+          ...(password ? { password } : {}),
+          ...(email.trim() ? { email: email.trim() } : {}),
+        },
+      });
+      await reload();
+      toast("success", isNew ? "Login created" : "Login updated");
+      onClose();
+    } catch (e) {
+      setErr(friendlyError(e));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open={staff !== null} title={staff ? `Login — ${staff.name}` : ""} onClose={onClose}>
+      {staff && (
+        <div className="space-y-3">
+          <p className="text-xs text-slate-500">
+            {isNew
+              ? "This staff member has no login yet — create one so they can use the staff portal."
+              : "Change the portal login details. Leave the password blank to keep the current one."}
+          </p>
+          <Field label="Username" hint="They log in with this + the business ID">
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. ali" />
+          </Field>
+          <Field label="Password" hint={isNew ? "Initial password for the new login" : "Current password shown — edit and save to change"}>
+            <Input type="text" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="password" />
+          </Field>
+          <Field label="Email (optional)">
+            <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" />
+          </Field>
+          {err && <p className="text-xs font-medium text-red-600">{err}</p>}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="secondary" onClick={onClose}>Cancel</Button>
+            <Button onClick={submit} loading={busy}>{isNew ? "Create login" : "Save changes"}</Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}

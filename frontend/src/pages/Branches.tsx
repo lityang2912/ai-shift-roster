@@ -77,7 +77,7 @@ export function BranchesPage() {
                   </div>}>
                 <div className="mb-3 text-xs text-slate-600">
                   <p className="mb-1"><span className="font-medium">Opening hours (default):</span> {MIN_TO_HM(b.openingHours[1]?.open ?? 540)}–{MIN_TO_HM(b.openingHours[1]?.close ?? 1320)} (per-day overrides supported)</p>
-                  <p><span className="font-medium">Minimum staff in shop:</span> <Badge tone="navy">{b.minPeopleInShop}</Badge></p>
+                  <p><span className="font-medium">Coverage floor (warning-only):</span> <Badge tone="navy">{b.minPeopleInShop}</Badge> <span className="text-slate-400">— staffing per day is set on each shift template ("need X/weekday")</span></p>
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -222,7 +222,7 @@ function BranchFormModal({ open, branch, onClose, reload }: { open: boolean; bra
             })}
           </div>
         </div>
-        <Field label="Minimum people in shop" hint="Coverage below this is flagged red on the timeline">
+        <Field label="Coverage safety floor" hint="Warning-only: flags when the shop drops below this level (e.g. during breaks). Staffing is controlled by 'Staff needed' on each shift template.">
           <Input type="number" min={0} max={20} value={minPeople} onChange={(e) => setMinPeople(e.target.value)} />
         </Field>
         <div className="flex justify-end gap-2 pt-1">
@@ -307,5 +307,3 @@ function TemplateFormModal({ open, template, shopId, branches, onClose, reload }
     </Modal>
   );
 }
-
-

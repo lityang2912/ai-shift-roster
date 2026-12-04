@@ -45,6 +45,18 @@ export function scoreCandidate(
 ): number {
   const w = { ...DEFAULT_WEIGHTS, ...ctx.weights };
 
+  // REST-DAY PRIORITY (owner decision): staff rest comes first. A candidate who
+  // has already used all but one working day this week (assigning them now would
+  // destroy their last rest day) gets a massive penalty — they are only picked
+  // when no alternative exists, and the shortfall warning tells the owner to
+  // cover instead of silently sacrificing rest.
+  const workedDates = new Set(ctx.currentWeek.filter((e) => e.staffId === staff.id).map((e) => e.date));
+  const remainingDays = 7 - ctx.currentWeek.filter((e) => e.staffId === staff.id).length - 1; // days left including this one
+  if (remainingDays <= 0) {
+    // working this day = 7 days straight, no rest at all
+    return 10000 + w.hoursShare; // essentially last resort
+  }
+
   // Share of max weekly hours already used (0..1) across all shops.
   const usedHours = ctx.currentWeek
     .filter((e) => e.staffId === staff.id)

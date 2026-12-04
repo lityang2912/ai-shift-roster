@@ -74,6 +74,25 @@ export function generateRoster(input: GenerateInput): GenerateResult {
     template: ShiftTemplate,
   ): RankedCandidate[] => {
     const candidates = activeStaff.filter((s) => s.allowedShopIds.includes(shopId));
+    // OT slots (e.g. evening shop): spread them fairly — prefer staff with the
+    // fewest total shifts this week so nobody loses their rest day to OT stacking.
+    const isOtSlot = input.shops.find((x) => x.id === shopId)?.ot === true;
+    if (isOtSlot) {
+      // Rule 1b pairing: an OT shift requires a same-day regular (A/B) shift for
+      // that staff — so only staff ALREADY working a non-OT shift today qualify.
+      const sameDayAb = new Set(
+        entries.filter((e) => e.date === date && input.shops.find((x) => x.id === e.shopId)?.ot !== true).map((e) => e.staffId),
+      );
+      const shiftCounts = new Map<string, number>();
+      for (const e of entries) shiftCounts.set(e.staffId, (shiftCounts.get(e.staffId) ?? 0) + 1);
+      return candidates
+        .filter((s) => sameDayAb.has(s.id))
+        .map((s) => ({
+          staff: s,
+          score: (shiftCounts.get(s.id) ?? 0) + rng() * 0.001,
+        }))
+        .sort((a, b) => a.score - b.score);
+    }
     const scored = candidates.map((s) => {
       const weeklyMax = s.maxHoursPerWeek ?? input.business.maxHoursPerWeek;
       const score = scoreCandidate(
@@ -109,7 +128,11 @@ export function generateRoster(input: GenerateInput): GenerateResult {
     return eligible.reduce((sum, s) => sum + (s.maxHoursPerWeek ?? input.business.maxHoursPerWeek), 0) / Math.max(eligible.length, 1);
   };
   const orderedShops = [...input.shops].filter((x) => !x.removedAt).sort(
-    (a, b) => shopConstraint(a.id) - shopConstraint(b.id),
+    (a, b) =>
+      // OT shops last: OT slots pair with a same-day regular shift, so regular
+      // shifts must be filled before OT slots pick their workers.
+      Number(a.ot === true) - Number(b.ot === true) ||
+      shopConstraint(a.id) - shopConstraint(b.id),
   );
 
   for (const date of orderedDates) {
@@ -197,7 +220,7 @@ export function generateRoster(input: GenerateInput): GenerateResult {
         if (assigned.length < open) {
           warnings.push({
             code: "SHORT_STAFFED",
-            message: `${shop.name} ${date} ${template.name}: short by ${open - assigned.length}.`,
+            message: `${shop.name} ${date} ${template.name}: short by ${open - assigned.length} — staff rest is protected; owner to cover.`,
             shopId: shop.id,
             date,
           });
@@ -313,7 +336,10 @@ export function generateRoster(input: GenerateInput): GenerateResult {
   for (const shop of input.shops) {
     for (const date of dates) {
       const dayEntries = entries.filter((e) => e.shopId === shop.id && e.date === date);
-      const { warnings: w } = planBreaks(dayEntries, templatesById, input.business, shop.minPeopleInShop);
+      // Stagger breaks across days: pass the date index so solo shops rotate
+      // their break time (13:00 → 14:00 → 15:00 → …) instead of always earliest.
+      const dayIndex = dates.indexOf(date);
+      const { warnings: w } = planBreaks(dayEntries, templatesById, input.business, shop.minPeopleInShop, dayIndex);
       breakWarnings.push(...w);
       breakWarnings.push(...checkCoverage(dayEntries, date, shop.name, shop.minPeopleInShop));
     }
