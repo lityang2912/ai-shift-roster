@@ -425,13 +425,17 @@ function AccountEditModal({ staff, onClose, reload }: {
   const toast = useToast();
   const isNew = staff !== null && !staff.portalAccount;
 
-  useEffectOnce(() => {
-    if (staff) {
-      setUsername(staff.portalAccount?.username ?? "");
-      setEmail(staff.portalAccount?.email ?? "");
-      setPassword("");
-    }
-  });
+  // Re-initialize whenever the target staff changes (or the modal re-opens):
+  // unsaved edits on one card must NOT leak into another staff's editor.
+  const [lastKey, setLastKey] = useState("");
+  const key = `${staff !== null}-${staff?.id ?? "none"}`;
+  if (key !== lastKey) {
+    setLastKey(key);
+    setErr("");
+    setUsername(staff?.portalAccount?.username ?? "");
+    setEmail(staff?.portalAccount?.email ?? "");
+    setPassword("");
+  }
 
   const submit = async () => {
     if (!staff) return;
