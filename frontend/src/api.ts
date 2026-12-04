@@ -17,7 +17,7 @@ export interface Staff {
   active: boolean;
   removedAt?: string | null;
 }
-export interface PortalAccount { username: string; email: string }
+export interface PortalAccount { username: string; email: string; password?: string }
 export interface StaffListResponse { staff: (Staff & { portalAccount?: PortalAccount | null })[]; businessId: string; businessName: string }
 
 

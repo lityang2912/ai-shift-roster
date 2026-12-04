@@ -2,8 +2,8 @@
 // credentials, availability and branch permissions. Uses existing staff APIs.
 
 import { useCallback, useState } from "react";
-import { ClipboardList, KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
-import { api, friendlyError, type Branch, type OffDayRequest, type Staff } from "../api";
+import { ClipboardList, Eye, KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
+import { api, friendlyError, type Branch, type OffDayRequest, type PortalAccount, type Staff } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field, hhmm, Input,
   Loading, Modal, Select, useAction, useEffectOnce, useToast,
@@ -12,7 +12,7 @@ import {
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function StaffPage() {
-  const [staff, setStaff] = useState<(Staff & { portalAccount?: { username: string; email: string } | null })[]>([]);
+  const [staff, setStaff] = useState<(Staff & { portalAccount?: PortalAccount | null })[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -23,7 +23,7 @@ export function StaffPage() {
   const [leaveDetail, setLeaveDetail] = useState<Staff | null>(null); // staff whose leave records are shown
   const [replaceFor, setReplaceFor] = useState<OffDayRequest | null>(null); // pending approval → pick replacement
   const [replaceBusy, setReplaceBusy] = useState(false);
-  const [accountEdit, setAccountEdit] = useState<(Staff & { portalAccount?: { username: string; email: string } | null }) | null>(null);
+  const [accountEdit, setAccountEdit] = useState<(Staff & { portalAccount?: PortalAccount | null }) | null>(null);
   const toast = useToast();
 
   // Approve: the engine allocates the leave (regenerates the day's cover),
@@ -118,12 +118,22 @@ export function StaffPage() {
                     <p className="font-semibold text-navy-800">{s.name}</p>
                     <p className="text-xs text-slate-500">{s.phone || "no phone"}</p>
                     {s.portalAccount ? (
-                      <button
-                        className="mt-1 flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
-                        onClick={async () => { await navigator.clipboard.writeText(s.portalAccount!.username).catch(() => {}); }}
-                        title="Click to copy the portal username">
-                        <KeyRound size={11} /> Portal: <code className="rounded bg-slate-100 px-1">{s.portalAccount.username}</code>
-                      </button>
+                      <>
+                        <button
+                          className="mt-1 flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
+                          onClick={async () => { await navigator.clipboard.writeText(s.portalAccount!.username).catch(() => {}); }}
+                          title="Click to copy the portal username">
+                          <KeyRound size={11} /> Portal: <code className="rounded bg-slate-100 px-1">{s.portalAccount.username}</code>
+                        </button>
+                        {s.portalAccount.password !== undefined && s.portalAccount.password !== "" ? (
+                          <button
+                            className="mt-0.5 flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
+                            onClick={async () => { await navigator.clipboard.writeText(s.portalAccount!.password ?? "").catch(() => {}); }}
+                            title="Click to copy the password">
+                            <Eye size={11} /> Password: <code className="rounded bg-slate-100 px-1">{s.portalAccount.password}</code>
+                          </button>
+                        ) : null}
+                      </>
                     ) : (
                       <p className="mt-1 text-[11px] text-slate-400">no portal account — create one when adding staff via AI or Edit</p>
                     )}
@@ -414,7 +424,7 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
 
 // ── Account editor: owner sets/changes the staff member's login credentials ──
 function AccountEditModal({ staff, onClose, reload }: {
-  staff: (Staff & { portalAccount?: { username: string; email: string } | null }) | null;
+  staff: (Staff & { portalAccount?: PortalAccount | null }) | null;
   onClose: () => void; reload: () => Promise<void>;
 }) {
   const [username, setUsername] = useState("");
@@ -434,7 +444,9 @@ function AccountEditModal({ staff, onClose, reload }: {
     setErr("");
     setUsername(staff?.portalAccount?.username ?? "");
     setEmail(staff?.portalAccount?.email ?? "");
-    setPassword("");
+    // Prefill with the current password so the owner can view and edit it
+    // directly (stored readable per business decision).
+    setPassword(staff?.portalAccount?.password ?? "");
   }
 
   const submit = async () => {
@@ -472,8 +484,8 @@ function AccountEditModal({ staff, onClose, reload }: {
           <Field label="Username" hint="They log in with this + the business ID">
             <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. ali" />
           </Field>
-          <Field label={isNew ? "Password" : "New password (leave blank to keep current)"}>
-            <Input type="text" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={isNew ? "Initial password" : "••••••••"} />
+          <Field label="Password" hint={isNew ? "Initial password for the new login" : "Current password shown — edit and save to change"}>
+            <Input type="text" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="password" />
           </Field>
           <Field label="Email (optional)">
             <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" />

@@ -220,7 +220,7 @@ export const routes: RouteDef[] = [
       const b = findBusiness(ctx.store, ctx.businessId);
       const accounts = new Map([...ctx.store.users.values()]
         .filter((u) => u.businessId === b.id && u.role === "staff" && u.staffId)
-        .map((u) => [u.staffId!, { username: u.username ?? "", email: u.email || "" }]));
+        .map((u) => [u.staffId!, { username: u.username ?? "", email: u.email || "", password: u.passwordPlain ?? "" }]));
       return {
         staff: b.roster.staff.filter((s) => !s.removedAt).map((s) => ({ ...publicStaff(s), portalAccount: accounts.get(s.id) ?? null })),
         businessId: b.id,
@@ -343,6 +343,7 @@ export const routes: RouteDef[] = [
           }
           if (acc.password !== undefined) {
             user.passwordHash = hashPassword(acc.password);
+            user.passwordPlain = acc.password;
             user.mustChangePassword = false;
           }
           if (acc.email !== undefined) user.email = acc.email;

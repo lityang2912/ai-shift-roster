@@ -34,6 +34,9 @@ export interface User {
   /** True when the account still uses an owner-issued temporary password. */
   mustChangePassword?: boolean;
   passwordHash: string;
+  /** Owner-visible plaintext copy (business decision: owner must be able to view
+   *  staff passwords on their card; the hash remains the auth source of truth). */
+  passwordPlain?: string;
   /** For staff users: link to the Staff record in the scheduling engine. */
   staffId?: string;
   createdAt: string;
@@ -272,6 +275,7 @@ export class InMemoryStore {
       ...input,
       id: this.newId("user"),
       passwordHash: hashPassword(input.password),
+      passwordPlain: input.password,
       createdAt: new Date().toISOString(),
     };
     this.users.set(user.id, user);
