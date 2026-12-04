@@ -315,6 +315,39 @@ export const routes: RouteDef[] = [
         staff.availability = windows;
       }
       if (body.active !== undefined) staff.active = Boolean(body.active);
+      // Account management: owner can set/change username, password, email, or
+      // create the login for staff who don't have one yet.
+      if (body.account !== undefined) {
+        const acc = body.account as { username?: string; password?: string; email?: string };
+        let user: import("./store").User | undefined;
+        for (const u of ctx.store.users.values()) {
+          if (u.businessId === b.id && u.staffId === staff.id) { user = u; break; }
+        }
+        if (!user) {
+          // Create the account now (staff had none).
+          if (!acc.username) throw new ApiError(422, "account.username is required to create a login");
+          if (!/^[a-zA-Z0-9._-]{3,40}$/.test(acc.username)) throw new ApiError(422, "account.username must be 3-40 chars: letters, digits, dot, dash, underscore");
+          if (ctx.store.findUserByUsername(b.id, acc.username)) throw new ApiError(409, "account.username already taken in this business");
+          user = ctx.store.createUser({
+            businessId: b.id, role: "staff", name: staff.name,
+            email: acc.email ?? "", username: acc.username,
+            mustChangePassword: acc.password ? false : true,
+            password: acc.password ?? `sc-${ctx.store.newId("tmp").slice(-10)}`,
+            staffId: staff.id,
+          });
+        } else {
+          if (acc.username !== undefined && acc.username !== user.username) {
+            if (!/^[a-zA-Z0-9._-]{3,40}$/.test(acc.username)) throw new ApiError(422, "account.username must be 3-40 chars");
+            if (ctx.store.findUserByUsername(b.id, acc.username)) throw new ApiError(409, "account.username already taken in this business");
+            ctx.store.renameUsername(user, acc.username);
+          }
+          if (acc.password !== undefined) {
+            user.passwordHash = hashPassword(acc.password);
+            user.mustChangePassword = false;
+          }
+          if (acc.email !== undefined) user.email = acc.email;
+        }
+      }
       return { staff };
     },
   },

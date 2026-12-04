@@ -245,6 +245,14 @@ export class InMemoryStore {
   }
 
   /** Usernames are unique per business (staff login, V11). */
+  /** Rename a user's login username, keeping the lookup index in sync. */
+  renameUsername(user: User, newUsername: string): void {
+    if (user.username) this.usersByUsername.delete(`${user.businessId}:${user.username.toLowerCase()}`);
+    user.username = newUsername;
+    this.usersByUsername.set(`${user.businessId}:${newUsername.toLowerCase()}`, user);
+    this.save();
+  }
+
   findUserByUsername(businessId: string, username: string): User | undefined {
     const u = this.usersByUsername.get(`${businessId}:${username.toLowerCase()}`);
     return u && u.role === "staff" ? u : undefined;

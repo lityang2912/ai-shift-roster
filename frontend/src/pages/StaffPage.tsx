@@ -23,6 +23,7 @@ export function StaffPage() {
   const [leaveDetail, setLeaveDetail] = useState<Staff | null>(null); // staff whose leave records are shown
   const [replaceFor, setReplaceFor] = useState<OffDayRequest | null>(null); // pending approval → pick replacement
   const [replaceBusy, setReplaceBusy] = useState(false);
+  const [accountEdit, setAccountEdit] = useState<(Staff & { portalAccount?: { username: string; email: string } | null }) | null>(null);
   const toast = useToast();
 
   // Approve: the engine allocates the leave (regenerates the day's cover),
@@ -145,6 +146,9 @@ export function StaffPage() {
                   <Button variant="secondary" onClick={() => setLeaveDetail(s)}>
                     <ClipboardList size={13} /> Leave {(() => { const n = offdays.filter((r) => r.staffId === s.id).length; return n > 0 ? `(${n})` : ""; })()}
                   </Button>
+                  <Button variant="secondary" onClick={() => setAccountEdit(s)} title="Edit username / password / email">
+                    <KeyRound size={13} /> Login
+                  </Button>
                   <Button variant="secondary" onClick={() => setEdit(s)}>Edit</Button>
                   <Button variant={s.active ? "danger" : "success"} onClick={() => toggleActive(s)}>
                     {s.active ? <><UserMinus size={13} /> Deactivate</> : <><UserPlus size={13} /> Activate</>}
@@ -219,6 +223,9 @@ export function StaffPage() {
           </div>
         )}
       </Modal>
+
+      {/* Account editor: change username / password / email, or create the login */}
+      <AccountEditModal staff={accountEdit} onClose={() => setAccountEdit(null)} reload={load} />
 
       <StaffFormModal open={addOpen} staff={null} branches={branches} onClose={() => setAddOpen(false)} reload={load} onCredentials={setCredentials} />
       <StaffFormModal open={edit !== null} staff={edit} branches={branches} onClose={() => setEdit(null)} reload={load} onCredentials={setCredentials} />
@@ -400,6 +407,80 @@ function StaffFormModal({ open, staff, branches, onClose, reload, onCredentials 
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
         <Button onClick={submit} loading={busy}>{isEdit ? "Save changes" : "Add staff"}</Button>
       </div>
+    </Modal>
+  );
+}
+
+
+// ── Account editor: owner sets/changes the staff member's login credentials ──
+function AccountEditModal({ staff, onClose, reload }: {
+  staff: (Staff & { portalAccount?: { username: string; email: string } | null }) | null;
+  onClose: () => void; reload: () => Promise<void>;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const toast = useToast();
+  const isNew = staff !== null && !staff.portalAccount;
+
+  useEffectOnce(() => {
+    if (staff) {
+      setUsername(staff.portalAccount?.username ?? "");
+      setEmail(staff.portalAccount?.email ?? "");
+      setPassword("");
+    }
+  });
+
+  const submit = async () => {
+    if (!staff) return;
+    setErr("");
+    if (isNew && !username.trim()) { setErr("Username is required to create a login."); return; }
+    if (username.trim() && !/^[a-zA-Z0-9._-]{3,40}$/.test(username.trim())) { setErr("Username must be 3-40 chars: letters, digits, . _ -"); return; }
+    if (password && password.length < 8) { setErr("Password must be at least 8 characters."); return; }
+    setBusy(true);
+    try {
+      await api.updateStaff(staff.id, {
+        account: {
+          ...(username.trim() ? { username: username.trim() } : {}),
+          ...(password ? { password } : {}),
+          ...(email.trim() ? { email: email.trim() } : {}),
+        },
+      });
+      await reload();
+      toast("success", isNew ? "Login created" : "Login updated");
+      onClose();
+    } catch (e) {
+      setErr(friendlyError(e));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open={staff !== null} title={staff ? `Login — ${staff.name}` : ""} onClose={onClose}>
+      {staff && (
+        <div className="space-y-3">
+          <p className="text-xs text-slate-500">
+            {isNew
+              ? "This staff member has no login yet — create one so they can use the staff portal."
+              : "Change the portal login details. Leave the password blank to keep the current one."}
+          </p>
+          <Field label="Username" hint="They log in with this + the business ID">
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. ali" />
+          </Field>
+          <Field label={isNew ? "Password" : "New password (leave blank to keep current)"}>
+            <Input type="text" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={isNew ? "Initial password" : "••••••••"} />
+          </Field>
+          <Field label="Email (optional)">
+            <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" />
+          </Field>
+          {err && <p className="text-xs font-medium text-red-600">{err}</p>}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="secondary" onClick={onClose}>Cancel</Button>
+            <Button onClick={submit} loading={busy}>{isNew ? "Create login" : "Save changes"}</Button>
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }
