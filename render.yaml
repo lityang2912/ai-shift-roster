@@ -1,5 +1,5 @@
 # Render Blueprint: one public web service = backend API + built frontend.
-# Render → New → Blueprint → pick this repo. Every push to the branch below
+# Render → New → Blueprint → pick this repo. Every push to main (below)
 # redeploys automatically.
 #
 # The AI key is ONE shared server-side secret (everyone with the link uses it;
@@ -14,7 +14,7 @@ services:
     name: shiftcover
     runtime: node
     plan: free
-    branch: lityang
+    branch: main
     buildCommand: cd frontend && npm ci && npm run build && cd ../backend && npm ci
     startCommand: cd backend && npx tsx server.ts
     healthCheckPath: /api/health
