@@ -174,7 +174,7 @@ export function PortalPage() {
       )}
 
       {/* Request an off day (F9: optional reason + MC/proof attachment) */}
-      <OffDayRequestForm onDone={load} />
+      <OffDayRequestForm onDone={load} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
 
       {/* Off-day requests (engine allocation outcomes) */}
       <Card title="My off-day requests">
@@ -220,7 +220,9 @@ export function PortalPage() {
 }
 
 // ── Off-day request form (F9: reason category + optional MC/proof upload) ────
-function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
+function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; myShifts: RosterEntry[] }) {
+  // Staff pick WHICH SHIFT they need off (their own scheduled shifts), not a
+  // raw date — clearer and prevents requesting a day they don't work.
   const [date, setDate] = useState("");
   const [reason, setReason] = useState<string>("Sick/MC");
   const [note, setNote] = useState("");
@@ -232,7 +234,7 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
-    if (!date) { setFormError("Pick the day you need off."); return; }
+    if (!date) { setFormError("Choose which shift you need off."); return; }
     setSubmitting(true);
     try {
       const res = await api.requestOffday(date, { reason: reason as LeaveReason, note: note || undefined });
@@ -252,9 +254,20 @@ function OffDayRequestForm({ onDone }: { onDone: () => Promise<void> | void }) {
       <form onSubmit={submit} className="space-y-2.5 text-sm">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label className="block">
-            <span className="mb-1 block text-xs font-medium text-slate-600">Day off</span>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            <span className="mb-1 block text-xs font-medium text-slate-600">Which shift do you need off?</span>
+            <select value={date} onChange={(e) => setDate(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500">
+              <option value="">Choose your shift…</option>
+              {myShifts
+                .slice()
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .map((e) => (
+                  <option key={e.id} value={e.date}>
+                    {dayName(e.date)} {e.date.slice(5)} · {hhmm(e.start)}–{hhmm(e.end)}
+                  </option>
+                ))}
+            </select>
+            {myShifts.length === 0 && <span className="mt-1 block text-[11px] text-slate-400">No shifts scheduled this week.</span>}
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-slate-600">Reason</span>
