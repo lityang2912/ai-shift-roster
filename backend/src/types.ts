@@ -101,8 +101,17 @@ export interface LeaveAttachment {
   uploadedAt: string;
 }
 
+/**
+ * "offday": staff asks for a day off on ANY date (no shift needed).
+ * "leave":  staff asks to be excused from one of THEIR SHIFTS, at least one
+ *           day before it. Both wait for the owner's approval.
+ * Older records without `kind` are treated as "offday".
+ */
+export type OffDayRequestKind = "offday" | "leave";
+
 export interface OffDayRequest {
   id: string;
+  kind?: OffDayRequestKind;
   staffId: StaffId;
   weekStart: string; // ISO Monday
   date: string; // ISO date requested off

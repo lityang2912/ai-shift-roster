@@ -1,6 +1,6 @@
 // Staff portal — mobile-first. Own published shifts, today's shift, team
-// roster, off-day request history with allocation outcomes, replacement
-// requests (accept/decline), published roster.
+// roster, "Request an off day" (any date) and "Apply leave" (own shift, ≥1 day
+// ahead) — both owner-approved — request history, replacement requests.
 // Drafts and other staff's private records are never visible (server-enforced).
 
 import { useCallback, useState } from "react";
@@ -8,7 +8,7 @@ import { useNavigate } from "react-router-dom";
 import {
   CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
-import { api, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
+import { api, LEAVE_REASONS, REQUEST_KIND_LABEL, requestKind, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
 import { useAuth } from "../auth";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, hhmm, Loading,
@@ -173,30 +173,36 @@ export function PortalPage() {
         </Card>
       )}
 
-      {/* Request an off day (F9: optional reason + MC/proof attachment) */}
-      <OffDayRequestForm onDone={load} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
+      {/* Two separate requests — both wait for the owner's approval */}
+      <OffDayForm onDone={load} />
+      <LeaveForm onDone={load} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
 
-      {/* Off-day requests (engine allocation outcomes) */}
-      <Card title="My off-day requests">
+      {/* Request history (off days + leave) */}
+      <Card title="My requests">
         {data.offdays.length === 0 ? (
-          <EmptyState title="No off-day requests" hint="Submit a request above; the scheduling engine allocates it automatically." />
+          <EmptyState title="No requests yet" hint="Request an off day or apply for leave above. Your manager approves each one." />
         ) : (
           <div className="space-y-2">
-            {data.offdays.map((r) => (
-              <div key={r.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${r.status === "given" ? "border-emerald-200 bg-emerald-50" : r.status === "not_given" ? "border-red-200 bg-red-50" : "border-amber-200 bg-amber-50"}`}>
+            {data.offdays.slice().sort((a, b) => b.date.localeCompare(a.date)).map((r) => (
+              <div key={r.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${r.status === "given" ? "border-emerald-200 bg-emerald-50" : r.status === "not_given" ? "border-red-200 bg-red-50" : r.status === "cancelled" ? "border-slate-200 bg-white" : "border-amber-200 bg-amber-50"}`}>
                 <div>
-                  <span className="font-medium text-navy-700">{dayName(r.date)} {r.date}</span>
-                  {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
+                  <Badge tone={requestKind(r) === "leave" ? "red" : "navy"}>{REQUEST_KIND_LABEL[requestKind(r)]}</Badge>
+                  <span className="ml-2 font-medium text-navy-700">{dayName(r.date)} {r.date}</span>
+                  {r.reason && <Badge className="ml-2" tone="grey">{r.reason}</Badge>}
                   {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
                   {(r.attachments?.length ?? 0) > 0 && (
                     <span className="ml-2 text-[11px] text-slate-500"><Paperclip size={10} className="inline" /> {r.attachments!.length} file(s) attached</span>
                   )}
                 </div>
                 <div className="text-xs">
-                  {r.status === "requested" && <Badge tone="amber">awaiting allocation</Badge>}
-                  {r.status === "given" && <Badge tone="green">allocated ✓</Badge>}
+                  {r.status === "requested" && <Badge tone="amber">waiting for owner approval</Badge>}
+                  {r.status === "given" && <Badge tone="green">approved ✓</Badge>}
                   {r.status === "not_given" && (
-                    <span className="text-slate-600"><Badge tone="red">not given</Badge> · alternative: <strong>{r.alternativeDate ?? "none"}</strong></span>
+                    <span className="text-slate-600">
+                      <Badge tone="red">not approved</Badge>
+                      {r.notGivenReason && <> · {r.notGivenReason}</>}
+                      {r.alternativeDate && <> · suggested instead: <strong>{r.alternativeDate}</strong></>}
+                    </span>
                   )}
                   {r.status === "cancelled" && <Badge tone="grey">cancelled</Badge>}
                 </div>
@@ -204,7 +210,6 @@ export function PortalPage() {
             ))}
           </div>
         )}
-        <p className="mt-2 text-[11px] text-slate-400">Allocation happens automatically when the roster is generated — no approval needed.</p>
       </Card>
 
       <ConfirmDialog
@@ -219,14 +224,18 @@ export function PortalPage() {
   );
 }
 
-// ── Off-day request form (F9: reason category + optional MC/proof upload) ────
-function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; myShifts: RosterEntry[] }) {
-  // Staff pick WHICH SHIFT they need off (their own scheduled shifts), not a
-  // raw date — clearer and prevents requesting a day they don't work.
+// Local (browser) dates, so "today" matches the shop's clock, not UTC.
+const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const todayIso = () => isoLocal(new Date());
+const tomorrowIso = () => { const d = new Date(); d.setDate(d.getDate() + 1); return isoLocal(d); };
+
+const selectCls = "w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500";
+const inputCls = "w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky-500";
+
+// ── Request an off day: ANY date, no shift needed ───────────────────────────
+function OffDayForm({ onDone }: { onDone: () => Promise<void> | void }) {
   const [date, setDate] = useState("");
-  const [reason, setReason] = useState<string>("Sick/MC");
   const [note, setNote] = useState("");
-  const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const toast = useToast();
@@ -234,13 +243,12 @@ function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> |
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
-    if (!date) { setFormError("Choose which shift you need off."); return; }
+    if (!date) { setFormError("Choose the date you want off."); return; }
     setSubmitting(true);
     try {
-      const res = await api.requestOffday(date, { reason: reason as LeaveReason, note: note || undefined });
-      if (file) await api.uploadLeaveProof(res.request.id, file);
-      toast("success", `Off-day request for ${date} submitted${file ? " with proof attached" : ""}`);
-      setDate(""); setNote(""); setFile(null);
+      await api.requestOffday(date, { kind: "offday", note: note || undefined });
+      toast("success", `Off-day request for ${date} sent — waiting for owner approval`);
+      setDate(""); setNote("");
       await onDone();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Request failed");
@@ -254,34 +262,82 @@ function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> |
       <form onSubmit={submit} className="space-y-2.5 text-sm">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label className="block">
-            <span className="mb-1 block text-xs font-medium text-slate-600">Which shift do you need off?</span>
-            <select value={date} onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Date you want off</span>
+            <input type="date" value={date} min={todayIso()} onChange={(e) => setDate(e.target.value)} className={inputCls} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Note (optional)</span>
+            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="e.g. family trip" className={inputCls} />
+          </label>
+        </div>
+        {formError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{formError}</p>}
+        <Button type="submit" loading={submitting} disabled={!date || submitting}>
+          <Send size={12} /> Send request
+        </Button>
+        <p className="text-[11px] text-slate-400">Any date is fine. Your manager approves it before it shows on the roster.</p>
+      </form>
+    </Card>
+  );
+}
+
+// ── Apply leave: one of MY shifts, at least one day before it ───────────────
+function LeaveForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; myShifts: RosterEntry[] }) {
+  const [date, setDate] = useState("");
+  const [reason, setReason] = useState<string>("Sick/MC");
+  const [note, setNote] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const toast = useToast();
+
+  // Only shifts from tomorrow onwards can take leave (≥1 day notice).
+  const earliest = tomorrowIso();
+  const leaveable = myShifts.filter((e) => e.date >= earliest).sort((a, b) => a.date.localeCompare(b.date));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!date) { setFormError("Choose which shift you need leave for."); return; }
+    setSubmitting(true);
+    try {
+      const res = await api.requestOffday(date, { kind: "leave", reason: reason as LeaveReason, note: note || undefined });
+      if (file) await api.uploadLeaveProof(res.request.id, file);
+      toast("success", `Leave for ${date} sent${file ? " with proof attached" : ""} — waiting for owner approval`);
+      setDate(""); setNote(""); setFile(null);
+      await onDone();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Request failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Card title={<span className="flex items-center gap-2"><CalendarDays size={14} /> Apply leave</span>}>
+      <form onSubmit={submit} className="space-y-2.5 text-sm">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Which shift?</span>
+            <select value={date} onChange={(e) => setDate(e.target.value)} className={selectCls}>
               <option value="">Choose your shift…</option>
-              {myShifts
-                .slice()
-                .sort((a, b) => a.date.localeCompare(b.date))
-                .map((e) => (
-                  <option key={e.id} value={e.date}>
-                    {dayName(e.date)} {e.date.slice(5)} · {hhmm(e.start)}–{hhmm(e.end)}
-                  </option>
-                ))}
+              {leaveable.map((e) => (
+                <option key={e.id} value={e.date}>
+                  {dayName(e.date)} {e.date.slice(5)} · {hhmm(e.start)}–{hhmm(e.end)}
+                </option>
+              ))}
             </select>
-            {myShifts.length === 0 && <span className="mt-1 block text-[11px] text-slate-400">No shifts scheduled this week.</span>}
+            {leaveable.length === 0 && <span className="mt-1 block text-[11px] text-slate-400">No upcoming shifts from tomorrow onwards.</span>}
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-slate-600">Reason</span>
-            <select value={reason} onChange={(e) => setReason(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500">
+            <select value={reason} onChange={(e) => setReason(e.target.value)} className={selectCls}>
               {LEAVE_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
             </select>
           </label>
         </div>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-600">Note (optional)</span>
-          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120}
-            placeholder="Anything the owner should know"
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky-500" />
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="Anything the owner should know" className={inputCls} />
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-600">Attach MC / Proof (JPG, PNG, PDF · max 5 MB · optional)</span>
@@ -299,9 +355,9 @@ function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> |
         </label>
         {formError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{formError}</p>}
         <Button type="submit" loading={submitting} disabled={!date || submitting}>
-          <Send size={12} /> Submit request
+          <Send size={12} /> Apply leave
         </Button>
-        <p className="text-[11px] text-slate-400">The scheduling engine allocates requests during roster generation — within your weekly limit.</p>
+        <p className="text-[11px] text-slate-400">Apply at least one day before the shift (earliest: {earliest}). Your manager approves it and arranges cover.</p>
       </form>
     </Card>
   );

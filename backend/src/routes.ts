@@ -13,8 +13,8 @@ import { generateRoster } from "./index";
 import { rankReplacements } from "./chat/proposals";
 import { buildContext, checkAssignment } from "./rules";
 import { whatsappRoster } from "./chat/whatsapp";
-import { addDays, datesOfWeek, minutesToHHMM, mondayOf, weekdayOf } from "./time";
-import type { OffDayRequest, Shop, ShiftTemplate, Staff } from "./types";
+import { addDays, datesOfWeek, isoDate, minutesToHHMM, mondayOf, weekdayOf } from "./time";
+import type { OffDayRequest, OffDayRequestKind, Shop, ShiftTemplate, Staff } from "./types";
 import { LEAVE_REASONS, type LeaveReason } from "./types";
 import fs from "node:fs";
 import path from "node:path";
@@ -54,6 +54,18 @@ function requireReason(v: unknown): LeaveReason {
     throw new ApiError(422, `reason must be one of: ${LEAVE_REASONS.join(", ")}`);
   }
   return v as LeaveReason;
+}
+function requireKind(v: unknown): OffDayRequestKind {
+  if (v !== "offday" && v !== "leave") throw new ApiError(422, "kind must be offday | leave");
+  return v;
+}
+/**
+ * Only OWNER-APPROVED requests ("given") reach the roster generator. A pending
+ * request must not quietly become a day off when the roster is regenerated —
+ * both off days and leave need the owner's approval first.
+ */
+function approvedOnly(reqs: OffDayRequest[], alsoId?: string): OffDayRequest[] {
+  return reqs.filter((r) => r.status === "given" || r.id === alsoId);
 }
 /** One-time download tokens (short-lived, owner-requested) — stands in for signed URLs. */
 const attachmentTokens = new Map<string, { businessId: string; storagePath: string; fileName: string; expiresAt: number }>();
@@ -605,7 +617,7 @@ export const routes: RouteDef[] = [
         shops: b.roster.shops,
         shiftTemplates: b.roster.shiftTemplates,
         staff: b.roster.staff,
-        offDayRequests: b.roster.offDayRequests,
+        offDayRequests: approvedOnly(b.roster.offDayRequests),
         pinnedEntries: pinned,
         seed,
       });
@@ -816,41 +828,42 @@ export const routes: RouteDef[] = [
       const b = findBusiness(ctx.store, ctx.businessId);
       const { staffId } = requireStaffUser(ctx);
       const date = requireIsoDate(body, "date");
+      const kind: OffDayRequestKind = body.kind === undefined ? "offday" : requireKind(body.kind);
       const weekStart = mondayOf(date);
       const dates = datesOfWeek(weekStart);
-      if (!dates.includes(date)) throw new ApiError(422, "date must fall in weekStart's week");
-      // F3: staff request off days for NEXT week (or the current week while it
-      // is still being planned). Requests for next week close at the configured
-      // deadline (e.g. Thursday 23:59 the week before) — after that, 422.
-      const nextWeekStart = mondayOf(b.roster.weekStart) === b.roster.weekStart
-        ? datesOfWeek(b.roster.weekStart)[0]! : b.roster.weekStart;
-      void nextWeekStart;
-      const currentWeekStart = b.roster.weekStart;
-      const isNextWeek = weekStart !== currentWeekStart && weekStart === addDays(currentWeekStart, 7);
-      const isCurrentWeek = weekStart === currentWeekStart;
-      if (!isCurrentWeek && !isNextWeek) {
-        throw new ApiError(422, `Off days can only be requested for the current roster week (${currentWeekStart}) or next week (${addDays(currentWeekStart, 7)})`);
+      const isLive = (r: OffDayRequest) => r.status === "requested" || r.status === "given";
+
+      // One live request per staff per date, whatever the kind.
+      if (b.roster.offDayRequests.some((r) => r.staffId === staffId && r.date === date && isLive(r))) {
+        throw new ApiError(409, `You already have a request for ${date}`);
       }
-      if (isNextWeek) {
-        const deadline = b.settings.offdayDeadline; // { weekday, time }
-        const now = new Date();
-        // Deadline instant: the deadline WEEKDAY of THIS week at the deadline time.
-        const nowWeekStart = mondayOf(now.toISOString().slice(0, 10));
-        const deadlineDate = datesOfWeek(nowWeekStart)[deadline.weekday]!;
-        const deadlineAt = new Date(`${deadlineDate}T${String(Math.floor(deadline.time / 60)).padStart(2, "0")}:${String(deadline.time % 60).padStart(2, "0")}:00`);
-        if (now > deadlineAt) {
-          throw new ApiError(422, `Next week's off-day requests closed at ${deadlineDate} ${String(Math.floor(deadline.time / 60)).padStart(2, "0")}:${String(deadline.time % 60).padStart(2, "0")} — ask your manager`);
+
+      if (kind === "leave") {
+        // Leave = skip one of MY shifts. Must be applied at least one day
+        // before the shift (server local date, so MYT on the shop's PC).
+        const tomorrow = addDays(isoDate(new Date()), 1);
+        if (date < tomorrow) {
+          throw new ApiError(422, `Leave must be applied at least one day before the shift (earliest: ${tomorrow})`);
         }
-      }
-      // Only live requests consume the weekly allowance; refused/cancelled do not.
-      const mineThisWeek = b.roster.offDayRequests.filter(
-        (r) => r.staffId === staffId && dates.includes(r.date) && (r.status === "requested" || r.status === "given"),
-      );
-      if (mineThisWeek.length >= b.settings.offdayRequestsPerWeek) {
-        throw new ApiError(409, `Off-day request limit reached (${b.settings.offdayRequestsPerWeek} per week)`);
+        const latest = b.published[b.published.length - 1];
+        const hasShift = b.roster.entries.some((e) => e.staffId === staffId && e.date === date) ||
+          (latest?.entries ?? []).some((e) => e.staffId === staffId && e.date === date);
+        if (!hasShift) {
+          throw new ApiError(422, `You have no shift on ${date} — use "Request off day" instead`);
+        }
+      } else {
+        // Off day = any date (no shift needed). The weekly allowance still
+        // applies; only live OFF-DAY requests count (leave does not).
+        const mineThisWeek = b.roster.offDayRequests.filter(
+          (r) => r.staffId === staffId && (r.kind ?? "offday") === "offday" && dates.includes(r.date) && isLive(r),
+        );
+        if (mineThisWeek.length >= b.settings.offdayRequestsPerWeek) {
+          throw new ApiError(409, `Off-day request limit reached (${b.settings.offdayRequestsPerWeek} per week)`);
+        }
       }
       const request: OffDayRequest = {
         id: ctx.store.newId("od"),
+        kind,
         staffId,
         weekStart,
         date,
@@ -862,7 +875,7 @@ export const routes: RouteDef[] = [
       b.roster.offDayRequests.push(request);
       for (const u of ctx.store.users.values()) {
         if (u.businessId === b.id && u.role === "owner") {
-          ctx.store.notify(b, { userId: u.id, type: "leave_requested", message: `${ctx.user.name} requested off day ${date}.` });
+          ctx.store.notify(b, { userId: u.id, type: "leave_requested", message: `${ctx.user.name} ${kind === "leave" ? "applied for leave on" : "requested an off day on"} ${date} — waiting for your approval.` });
         }
       }
       return { request };
@@ -933,8 +946,8 @@ export const routes: RouteDef[] = [
     },
   },
   {
-    // V11: off-day requests are ALLOCATED BY THE ENGINE, not owner-approved.
-    // "Allocate" re-runs the generator with the request treated as a hard rule;
+    // OWNER APPROVAL of an off-day or leave request. Nothing is given until
+    // the owner calls this. It re-runs the generator with the request treated as a hard rule;
     // if staffing permits, the request is honoured ("given"). If it cannot be
     // honoured, the engine's un-give logic records a reason and this endpoint
     // proposes the next-best alternative date (a day the staff has no shift).
@@ -950,7 +963,9 @@ export const routes: RouteDef[] = [
         shops: b.roster.shops,
         shiftTemplates: b.roster.shiftTemplates,
         staff: b.roster.staff,
-        offDayRequests: b.roster.offDayRequests,
+        // Approving = test THIS request + already-approved ones. Other pending
+        // requests stay pending and don't block or shape the result.
+        offDayRequests: approvedOnly(b.roster.offDayRequests, req.id),
         pinnedEntries: b.roster.entries.filter((e) => e.pinned),
         seed: b.roster.seed + 1,
       });
@@ -1154,10 +1169,12 @@ export const routes: RouteDef[] = [
       b.roster.warnings = rescanWarnings(b.roster);
       const staffName = requireStaffRecord(b, req.staffId).name;
       const type = status === "given" ? "leave_approved" : status === "not_given" ? "leave_denied" : "info";
-      ctx.store.notify(b, { userId: null, staffId: req.staffId, type, message: `Off-day ${req.date} ${status === "given" ? "approved" : status === "not_given" ? "not given" : status}.` });
+      const what = (req.kind ?? "offday") === "leave" ? "leave" : "off-day request";
+      const outcome = status === "given" ? "approved" : status === "not_given" ? "rejected" : status;
+      ctx.store.notify(b, { userId: null, staffId: req.staffId, type, message: `${staffName}'s ${what} for ${req.date} ${outcome}.` });
       for (const u of ctx.store.users.values()) {
         if (u.businessId === b.id && u.role === "staff" && u.staffId === req.staffId) {
-          ctx.store.notify(b, { userId: u.id, type, message: `Your off-day request for ${req.date} was ${status === "given" ? "approved" : status === "not_given" ? "not given" : status}.` });
+          ctx.store.notify(b, { userId: u.id, type, message: `Your ${what} for ${req.date} was ${outcome}.` });
         }
       }
       return { request: req, warnings: b.roster.warnings };

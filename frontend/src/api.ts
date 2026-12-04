@@ -79,8 +79,15 @@ export interface LeaveAttachment {
   uploadedAt: string;
 }
 
+/** "offday" = any date, no shift needed. "leave" = one of my shifts, applied ≥1 day before. */
+export type RequestKind = "offday" | "leave";
+/** Older records have no kind — they are off days. */
+export const requestKind = (r: { kind?: RequestKind }): RequestKind => r.kind ?? "offday";
+export const REQUEST_KIND_LABEL: Record<RequestKind, string> = { offday: "Off day", leave: "Leave" };
+
 export interface OffDayRequest {
   id: string;
+  kind?: RequestKind;
   staffId: string;
   weekStart: string;
   date: string;
@@ -329,8 +336,8 @@ export const api = {
   allocateOffday: (id: string) => POST<{ allocated: boolean; request: OffDayRequest; warnings: Warning[] }>(`/api/offdays/${id}/allocate`),
   patchOffday: (id: string, b: { cover?: string; status?: string }) => PATCH<{ request: OffDayRequest }>(`/api/offdays/${id}`, b),
   // Staff: request an off day (F9, optional reason category) then attach proof files.
-  requestOffday: (date: string, opts: { note?: string; reason?: LeaveReason } = {}) =>
-    POST<{ request: OffDayRequest }>("/api/offdays", { date, note: opts.note, reason: opts.reason }),
+  requestOffday: (date: string, opts: { kind?: RequestKind; note?: string; reason?: LeaveReason } = {}) =>
+    POST<{ request: OffDayRequest }>("/api/offdays", { kind: opts.kind ?? "offday", date, note: opts.note, reason: opts.reason }),
   uploadLeaveProof: (requestId: string, file: File) => {
     // Read the file client-side and send base64 — the backend only accepts JSON.
     return new Promise<{ attachment: LeaveAttachment; request: OffDayRequest }>((resolveApi, rejectApi) => {
