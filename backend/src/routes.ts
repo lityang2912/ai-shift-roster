@@ -920,7 +920,7 @@ export const routes: RouteDef[] = [
     // Body: { fileName, mimeType, base64 }. Max 3 files × 5 MB, jpg/png/pdf only.
     // Stored on disk under data/attachments (never in git); Supabase Storage's
     // private bucket replaces this path at deploy time without API changes.
-    method: "POST", pattern: /^\/api\/offdays\/([^/]+)\/attachments$/, roles: "staff", handler: (ctx, body, _p, ids) => {
+    method: "POST", pattern: /^\/api\/offdays\/([^/]+)\/attachments$/, roles: "staff", handler: async (ctx, body, _p, ids) => {
       const b = findBusiness(ctx.store, ctx.businessId);
       const req = b.roster.offDayRequests.find((r) => r.id === ids[0]);
       if (!req) throw new ApiError(404, "Off-day request not found");
@@ -940,7 +940,10 @@ export const routes: RouteDef[] = [
       const storagePath = path.join(b.id, `${req.id}-${ctx.store.newId("att")}${extFor(mimeType)}`);
       const abs = path.join(ATTACHMENT_DIR, storagePath);
       fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, Buffer.from(base64, "base64"));
+      const bytes = Buffer.from(base64, "base64");
+      fs.writeFileSync(abs, bytes);
+      // Live deploy: the host disk is wiped on redeploy, so keep the bytes in Postgres too.
+      if (ctx.store.remote) await ctx.store.remote.putFile(storagePath, bytes);
 
       const att = { id: ctx.store.newId("f"), fileName, mimeType, size, storagePath, uploadedAt: new Date().toISOString() };
       (req.attachments ??= []).push(att);
@@ -967,15 +970,16 @@ export const routes: RouteDef[] = [
     },
   },
   {
-    method: "GET", pattern: /^\/api\/attachments\/([a-zA-Z0-9-]+)$/, handler: (ctx, _body, _p, ids) => {
+    method: "GET", pattern: /^\/api\/attachments\/([a-zA-Z0-9-]+)$/, handler: async (ctx, _body, _p, ids) => {
       const entry = attachmentTokens.get(ids[0]!);
       if (!entry || entry.expiresAt < Date.now()) {
         attachmentTokens.delete(ids[0]!);
         throw new ApiError(403, "Link expired — ask the owner to reopen the file");
       }
       const abs = path.join(ATTACHMENT_DIR, entry.storagePath);
-      if (!abs.startsWith(ATTACHMENT_DIR) || !fs.existsSync(abs)) throw new ApiError(404, "File missing");
-      const data = fs.readFileSync(abs);
+      if (!abs.startsWith(ATTACHMENT_DIR)) throw new ApiError(404, "File missing");
+      const data = fs.existsSync(abs) ? fs.readFileSync(abs) : (await ctx.store.remote?.getFile(entry.storagePath)) ?? null;
+      if (!data) throw new ApiError(404, "File missing");
       return { __raw: data, __headers: { "Content-Type": entry.fileName.endsWith(".pdf") ? "application/pdf" : "image/png", "Content-Disposition": `inline; filename="${entry.fileName}"` } };
     },
   },

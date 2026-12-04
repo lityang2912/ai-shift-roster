@@ -6,9 +6,10 @@
 # no visitor ever sees it). Set ILMU_API_KEY in Render → shiftcover →
 # Environment; Render asks for it on first deploy (sync: false = not in git).
 #
-# Data: the free plan has no persistent disk, so data/store.json resets to the
-# demo business on each deploy/restart. To keep data, switch to a paid plan
-# and uncomment the disk below (DB_PATH points the store at it).
+# Data: the free plan wipes the disk on every deploy/restart/sleep. Set
+# DATABASE_URL (a free Neon Postgres connection string) in Render → shiftcover
+# → Environment and all data + uploaded leave proofs are kept in that
+# database instead. Without it, data resets to the demo business each time.
 services:
   - type: web
     name: shiftcover
@@ -23,15 +24,11 @@ services:
         value: "22"
       - key: SEED_DEMO_BUSINESS
         value: "1"
+      - key: DATABASE_URL
+        sync: false
       - key: ILMU_API_KEY
         sync: false
       - key: ILMU_BASE_URL
         value: https://api.ilmu.ai/v1
       - key: ILMU_MODEL
         value: ilmu-glm-5.3-flash
-      # - key: DB_PATH
-      #   value: /var/data
-    # disk:
-    #   name: shiftcover-data
-    #   mountPath: /var/data
-    #   sizeGB: 1

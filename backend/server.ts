@@ -39,7 +39,21 @@ const store = new InMemoryStore();
 // incl. attachments metadata, AI proposals/audit) so a restart restores
 // everything. data/ is gitignored. Tests override the location via DB_PATH so
 // they never see (or clobber) the developer's live data.
-store.enablePersistence(process.env.DB_PATH ?? "data");
+// Live deploy: DATABASE_URL (e.g. Neon Postgres) keeps data across deploys and
+// sleeps on free hosts whose disk is wiped. Without it, data/store.json.
+if (process.env.DATABASE_URL) {
+  const { connectPostgres } = await import("./src/pgPersist");
+  await store.enableRemotePersistence(await connectPostgres(process.env.DATABASE_URL));
+  // Render stops the old instance with SIGTERM on each deploy: finish pending saves first.
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      setTimeout(() => process.exit(0), 8000).unref();
+      void store.flushRemote().finally(() => process.exit(0));
+    });
+  }
+} else {
+  store.enablePersistence(process.env.DB_PATH ?? "data");
+}
 
 // One-off repair of leave approved under the old flow: bring the published
 // "on leave" markers into the owner's drafts (idempotent; no-op once fixed).
@@ -170,5 +184,5 @@ server.listen(PORT, () => {
   console.log(`  workflow    : /api/offdays, /api/replacements, /api/staff-portal/*, /api/attendance, /api/notifications`);
   console.log(`  AI chat     : /api/chat/* (owner-only, shared roster state)`);
   console.log(`  frontend    : ${hasFrontend ? `serving ${FRONTEND_DIST}` : "not built (dev: use Vite on :5173)"}`);
-  console.log(`  NOTE: state mirrored to data/store.json (atomic write, reloaded on start); ILMU key stays server-side.`);
+  console.log(`  storage     : ${store.remote ? "Postgres (DATABASE_URL)" : "data/store.json"} — reloaded on start; ILMU key stays server-side.`);
 });
