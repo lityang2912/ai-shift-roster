@@ -182,4 +182,29 @@ describe("request off day vs apply leave", () => {
     const draftWarnings = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.warnings ?? [];
     expect(draftWarnings.filter((w: any) => hard.has(w.code) && touched.has(w.staffId))).toEqual([]);
   });
+
+  it("approving leave while ANOTHER week is loaded still marks and covers the slot in the leave's own week", async () => {
+    if (myShiftDates.length < 3) return;
+    const date = myShiftDates[2]!;
+    const leave = await api("POST", "/api/offdays", { token: staffTok, body: { kind: "leave", date, reason: "Family" } });
+    expect(leave.status).toBe(200);
+
+    // Owner moves to the following week, then approves.
+    const nextWeek = addDays(futureMonday, 7);
+    expect((await api("POST", "/api/roster/generate", { token: ownerTok, body: { weekStart: nextWeek } })).status).toBe(200);
+    const approve = await api("POST", `/api/offdays/${leave.body.request.id}/allocate`, { token: ownerTok, body: {} });
+    expect(approve.status).toBe(200);
+    expect(approve.body.allocated).toBe(true);
+    // Loaded week is untouched.
+    expect((await api("GET", "/api/roster/draft", { token: ownerTok })).body.weekStart).toBe(nextWeek);
+
+    // Back to the leave's week: the saved draft carries the leave + cover.
+    const back = await api("POST", "/api/roster/generate", { token: ownerTok, body: { weekStart: futureMonday } });
+    expect(back.body.restored).toBe(true);
+    const draft = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.entries as any[];
+    expect(draft.some((e) => e.staffId === staffId && e.date === date)).toBe(false);
+    const slots = draft.filter((e) => e.leaveByStaffId === staffId && e.date === date);
+    expect(slots.length).toBeGreaterThan(0);
+    for (const s of slots) expect(s.changeNote).toMatch(/on leave .*→ .+ covers/);
+  });
 });

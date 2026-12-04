@@ -812,7 +812,17 @@ export const routes: RouteDef[] = [
       const latest = b.published[b.published.length - 1];
       if (!latest) throw new ApiError(404, "No published roster yet");
       const mine = latest.entries.filter((e) => e.staffId === staffId);
-      return { weekStart: latest.weekStart, publishedAt: latest.publishedAt, entries: mine };
+      // Shifts this staff gave up through approved leave: still shown to them
+      // (crossed out) with who covers. Kept apart from `entries`, which stays
+      // "shifts I work".
+      const leaveDays = latest.entries
+        .filter((e) => e.leaveByStaffId === staffId && e.staffId !== staffId)
+        .map((e) => {
+          const req = b.roster.offDayRequests.find((r) => r.staffId === staffId && r.date === e.date && r.status === "given");
+          const cover = e.staffId === "unassigned" ? null : b.roster.staff.find((s) => s.id === e.staffId)?.name ?? null;
+          return { id: e.id, date: e.date, shopId: e.shopId, start: e.start, end: e.end, reason: req?.reason ?? null, coverName: cover };
+        });
+      return { weekStart: latest.weekStart, publishedAt: latest.publishedAt, entries: mine, leaveDays };
     },
   },
 
@@ -957,162 +967,168 @@ export const routes: RouteDef[] = [
       if (!req) throw new ApiError(404, "Off-day request not found");
       if (req.status !== "requested") throw new ApiError(409, `Request already ${req.status}`);
 
-      // LEAVE (staff applied on a specific shift): approval never reshuffles the
-      // week. Only the leaver's own shifts on that date open up, then cover is
-      // arranged for exactly those slots (day swap / auto-assign / owner pick),
-      // so the roster shows "X on leave → Y covers".
-      // OFF-DAY requests still go through the engine, which re-plans the
-      // unpinned week around them and may refuse with an alternative date.
-      const isLeave = req.kind === "leave";
-      if (!isLeave) {
-        const result = generateRoster({
-          weekStart: b.roster.weekStart,
-          business: b.roster.business,
-          shops: b.roster.shops,
-          shiftTemplates: b.roster.shiftTemplates,
-          staff: b.roster.staff,
-          // Approving = test THIS request + already-approved ones. Other pending
-          // requests stay pending and don't block or shape the result.
-          offDayRequests: approvedOnly(b.roster.offDayRequests, req.id),
-          pinnedEntries: b.roster.entries.filter((e) => e.pinned),
-          seed: b.roster.seed + 1,
-        });
-        const ungiven = result.ungivenOffDays.find((u) => u.requestId === req.id);
-  
-        b.roster.entries = result.entries;
-        b.roster.warnings = result.warnings;
-        b.roster.seed += 1;
-  
-        // Approved leave is hard rule 3 — it wins even over PINNED shifts. Any
-        // entry of this staff on the requested date (pinned or not) is opened by
-        // applyGivenOffDay below, so being "still scheduled" is not a failure.
-        const ungivenOnly = ungiven !== undefined;
-        if (ungivenOnly) {
-          // Engine could not honour it: record reason + pick an alternative day.
-          req.status = "not_given";
-          req.notGivenReason = ungiven?.reason ?? "Engine could not honour the request without leaving a shift short";
-          const dates = datesOfWeek(b.roster.weekStart);
-          const busy = new Set(result.entries.filter((e) => e.staffId === req.staffId).map((e) => e.date));
-          const fixedOff = requireStaffRecord(b, req.staffId).fixedOffDay;
-          req.alternativeDate = dates.find(
-            (d) => d !== req.date && !busy.has(d) && d !== req.date && weekdayOf(d) !== fixedOff,
-          ) ?? null;
-          ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_denied", message: `Off-day ${req.date} could not be allocated. Alternative: ${req.alternativeDate ?? "none"}.` });
-          return { allocated: false, request: req, warnings: b.roster.warnings };
-        }
-      }
+      // The leave may fall in a week other than the one loaded on the owner
+      // screen: do all the work on THAT week (its saved draft, else its
+      // published copy) and put the loaded week back afterwards.
+      return withRosterWeek(b, mondayOf(req.date), () => {
 
-      // Honoured. Open the staff's shifts on that date (for leave: their own
-      // shift; for an off day: any pinned shift the engine had to keep).
-      req.status = "given";
-      applyGivenOffDay(b, req);
-      const request_auto_logs: { date: string; pick: string }[] = [];
-
-      // Advance-notice cover (owner workflow decision):
-      //   ≥3 days ahead → the system arranges cover itself: first a rule-checked
-      //   DAY SWAP, else AUTO-ASSIGN the best-ranked available staff.
-      //   ≤2 days ahead → the slot stays open and the OWNER picks the cover.
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const daysFromToday = Math.round(
-        (new Date(req.date + "T12:00:00").getTime() - new Date(todayIso + "T12:00:00").getTime()) / 86400000,
-      );
-      let autoAssigned: { staffId: string; staffName: string } | null = null;
-      const leaverName = requireStaffRecord(b, req.staffId).name;
-      const leaveLabel = `🔄 ${leaverName} on leave (${req.reason ?? "unspecified"})`;
-      const isOtShop = (shopId: string) => b.roster.shops.find((s) => s.id === shopId)?.ot === true;
-
-      const openSlots = b.roster.entries.filter(
-        (e) => e.staffId === "unassigned" && e.date === req.date && e.leaveByStaffId === req.staffId,
-      );
-
-      // ── Advance-leave DAY SWAP (≥3 days ahead) ──
-      // The leaver swaps work days with a colleague: the colleague works the
-      // leave date, the leaver works the colleague's other day. Days per staff
-      // stay the same. Both moves are checked against the hard rules.
-      let swappedWith: { name: string; theirDate: string } | null = null;
-      if (daysFromToday >= 3) {
-        const slot = openSlots.find((s) => !s.pinned && !isOtShop(s.shopId));
-        const cand = slot ? findDaySwap(b, req, slot, todayIso) : null;
-        if (slot && cand) {
-          const partnerId = cand.staffId;
-          const partner = requireStaffRecord(b, partnerId);
-          const theirDate = cand.date;
-          slot.staffId = partnerId;
-          slot.status = "replacement";
-          slot.changeNote = `${leaveLabel} → ${partner.name} covers (day swap)`;
-          cand.staffId = req.staffId;
-          cand.status = "normal";
-          cand.changeNote = `🔄 Day swap: ${leaverName} works ${theirDate} instead of ${req.date}`;
-          swappedWith = { name: partner.name, theirDate };
-          ctx.store.notify(b, {
-            userId: null, staffId: partnerId, type: "info",
-            message: `Day swap: you now work ${req.date} (shop ${slot.shopId}) instead of ${theirDate} — ${leaverName} is on leave that day and swapped with you.`,
+        // LEAVE (staff applied on a specific shift): approval never reshuffles the
+        // week. Only the leaver's own shifts on that date open up, then cover is
+        // arranged for exactly those slots (day swap / auto-assign / owner pick),
+        // so the roster shows "X on leave → Y covers".
+        // OFF-DAY requests still go through the engine, which re-plans the
+        // unpinned week around them and may refuse with an alternative date.
+        const isLeave = req.kind === "leave";
+        if (!isLeave) {
+          const result = generateRoster({
+            weekStart: b.roster.weekStart,
+            business: b.roster.business,
+            shops: b.roster.shops,
+            shiftTemplates: b.roster.shiftTemplates,
+            staff: b.roster.staff,
+            // Approving = test THIS request + already-approved ones. Other pending
+            // requests stay pending and don't block or shape the result.
+            offDayRequests: approvedOnly(b.roster.offDayRequests, req.id),
+            pinnedEntries: b.roster.entries.filter((e) => e.pinned),
+            seed: b.roster.seed + 1,
           });
-          ctx.store.notify(b, {
-            userId: null, staffId: req.staffId, type: "leave_approved",
-            message: `Your leave on ${req.date} is approved — you now work ${theirDate} instead, and ${partner.name} covers your leave day.`,
-          });
-          for (const u of ctx.store.users.values()) {
-            if (u.businessId === b.id && u.role === "owner") {
-              ctx.store.notify(b, { userId: u.id, type: "info", message: `Advance leave ${req.date}: day swap arranged — ${leaverName} ↔ ${partner.name}. No replacement needed.` });
-            }
+          const ungiven = result.ungivenOffDays.find((u) => u.requestId === req.id);
+    
+          b.roster.entries = result.entries;
+          b.roster.warnings = result.warnings;
+          b.roster.seed += 1;
+    
+          // Approved leave is hard rule 3 — it wins even over PINNED shifts. Any
+          // entry of this staff on the requested date (pinned or not) is opened by
+          // applyGivenOffDay below, so being "still scheduled" is not a failure.
+          const ungivenOnly = ungiven !== undefined;
+          if (ungivenOnly) {
+            // Engine could not honour it: record reason + pick an alternative day.
+            req.status = "not_given";
+            req.notGivenReason = ungiven?.reason ?? "Engine could not honour the request without leaving a shift short";
+            const dates = datesOfWeek(b.roster.weekStart);
+            const busy = new Set(result.entries.filter((e) => e.staffId === req.staffId).map((e) => e.date));
+            const fixedOff = requireStaffRecord(b, req.staffId).fixedOffDay;
+            req.alternativeDate = dates.find(
+              (d) => d !== req.date && !busy.has(d) && d !== req.date && weekdayOf(d) !== fixedOff,
+            ) ?? null;
+            ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_denied", message: `Off-day ${req.date} could not be allocated. Alternative: ${req.alternativeDate ?? "none"}.` });
+            return { allocated: false, request: req, warnings: b.roster.warnings };
           }
-          pushAudit(b, `Advance-leave day swap on ${req.date}: ${leaverName} ↔ ${partner.name}`, ctx, { entries: b.roster.entries });
         }
-      }
 
-      // ── Auto-assign any slot still open (≥3 days ahead) ──
-      // Covers the no-legal-swap case and a leaver's OT evening on that date.
-      const stillOpen = openSlots.filter((s) => s.staffId === "unassigned");
-      if (daysFromToday >= 3 && stillOpen.length > 0) {
-        const actions = stillOpen.map(() => ({ type: "apply_leave" as const, staffId: req.staffId, date: req.date }));
-        const ranked = rankReplacements(b.roster, actions);
-        const used = new Set<string>();
-        for (const slot of stillOpen) {
-          const ranking = ranked.find((r) => r.shopId === slot.shopId && r.date === slot.date && r.rankedStaffIds.length > 0);
-          const pickId = ranking?.rankedStaffIds.find((id) => !used.has(id));
-          if (!pickId) continue;
-          used.add(pickId);
-          const cover = requireStaffRecord(b, pickId);
-          slot.staffId = pickId;
-          slot.status = "replacement";
-          slot.changeNote = `${leaveLabel} → ${cover.name} covers (auto-assigned)`;
-          request_auto_logs.push({ date: slot.date, pick: cover.name });
-          ctx.store.notify(b, {
-            userId: null, staffId: pickId, type: "replacement_requested",
-            message: `Auto-assigned: you cover ${req.date} (${slot.shopId}) because ${leaverName} is on leave. Reply to the owner if you cannot make it.`,
-          });
-        }
-        if (request_auto_logs.length > 0) {
-          const coverName = request_auto_logs.map((l) => l.pick).join(", ");
-          ctx.store.notify(b, {
-            userId: null, staffId: req.staffId, type: "replacement_accepted",
-            message: `Your leave on ${req.date} is approved — ${coverName} will cover your shift automatically.`,
-          });
-          for (const u of ctx.store.users.values()) {
-            if (u.businessId === b.id && u.role === "owner") {
-              ctx.store.notify(b, { userId: u.id, type: "info", message: `Advance leave ${req.date}: auto-assigned ${coverName} as replacement (≥3 days ahead).` });
+        // Honoured. Open the staff's shifts on that date (for leave: their own
+        // shift; for an off day: any pinned shift the engine had to keep).
+        req.status = "given";
+        applyGivenOffDay(b, req);
+        const request_auto_logs: { date: string; pick: string }[] = [];
+
+        // Advance-notice cover (owner workflow decision):
+        //   ≥3 days ahead → the system arranges cover itself: first a rule-checked
+        //   DAY SWAP, else AUTO-ASSIGN the best-ranked available staff.
+        //   ≤2 days ahead → the slot stays open and the OWNER picks the cover.
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const daysFromToday = Math.round(
+          (new Date(req.date + "T12:00:00").getTime() - new Date(todayIso + "T12:00:00").getTime()) / 86400000,
+        );
+        let autoAssigned: { staffId: string; staffName: string } | null = null;
+        const leaverName = requireStaffRecord(b, req.staffId).name;
+        const leaveLabel = `🔄 ${leaverName} on leave (${req.reason ?? "unspecified"})`;
+        const isOtShop = (shopId: string) => b.roster.shops.find((s) => s.id === shopId)?.ot === true;
+
+        const openSlots = b.roster.entries.filter(
+          (e) => e.staffId === "unassigned" && e.date === req.date && e.leaveByStaffId === req.staffId,
+        );
+
+        // ── Advance-leave DAY SWAP (≥3 days ahead) ──
+        // The leaver swaps work days with a colleague: the colleague works the
+        // leave date, the leaver works the colleague's other day. Days per staff
+        // stay the same. Both moves are checked against the hard rules.
+        let swappedWith: { name: string; theirDate: string } | null = null;
+        if (daysFromToday >= 3) {
+          const slot = openSlots.find((s) => !s.pinned && !isOtShop(s.shopId));
+          const cand = slot ? findDaySwap(b, req, slot, todayIso) : null;
+          if (slot && cand) {
+            const partnerId = cand.staffId;
+            const partner = requireStaffRecord(b, partnerId);
+            const theirDate = cand.date;
+            slot.staffId = partnerId;
+            slot.status = "replacement";
+            slot.changeNote = `${leaveLabel} → ${partner.name} covers (day swap)`;
+            cand.staffId = req.staffId;
+            cand.status = "normal";
+            cand.changeNote = `🔄 Day swap: ${leaverName} works ${theirDate} instead of ${req.date}`;
+            swappedWith = { name: partner.name, theirDate };
+            ctx.store.notify(b, {
+              userId: null, staffId: partnerId, type: "info",
+              message: `Day swap: you now work ${req.date} (shop ${slot.shopId}) instead of ${theirDate} — ${leaverName} is on leave that day and swapped with you.`,
+            });
+            ctx.store.notify(b, {
+              userId: null, staffId: req.staffId, type: "leave_approved",
+              message: `Your leave on ${req.date} is approved — you now work ${theirDate} instead, and ${partner.name} covers your leave day.`,
+            });
+            for (const u of ctx.store.users.values()) {
+              if (u.businessId === b.id && u.role === "owner") {
+                ctx.store.notify(b, { userId: u.id, type: "info", message: `Advance leave ${req.date}: day swap arranged — ${leaverName} ↔ ${partner.name}. No replacement needed.` });
+              }
             }
+            pushAudit(b, `Advance-leave day swap on ${req.date}: ${leaverName} ↔ ${partner.name}`, ctx, { entries: b.roster.entries });
           }
-          const first = stillOpen.find((s) => s.staffId !== "unassigned")!;
-          autoAssigned = { staffId: first.staffId, staffName: request_auto_logs[0]!.pick };
-          pushAudit(b, `Advance-leave auto-replacement for ${req.date}: ${coverName}`, ctx, { entries: b.roster.entries });
         }
-      }
 
-      b.roster.warnings = rescanWarnings(b.roster);
+        // ── Auto-assign any slot still open (≥3 days ahead) ──
+        // Covers the no-legal-swap case and a leaver's OT evening on that date.
+        const stillOpen = openSlots.filter((s) => s.staffId === "unassigned");
+        if (daysFromToday >= 3 && stillOpen.length > 0) {
+          const actions = stillOpen.map(() => ({ type: "apply_leave" as const, staffId: req.staffId, date: req.date }));
+          const ranked = rankReplacements(b.roster, actions);
+          const used = new Set<string>();
+          for (const slot of stillOpen) {
+            const ranking = ranked.find((r) => r.shopId === slot.shopId && r.date === slot.date && r.rankedStaffIds.length > 0);
+            const pickId = ranking?.rankedStaffIds.find((id) => !used.has(id));
+            if (!pickId) continue;
+            used.add(pickId);
+            const cover = requireStaffRecord(b, pickId);
+            slot.staffId = pickId;
+            slot.status = "replacement";
+            slot.changeNote = `${leaveLabel} → ${cover.name} covers (auto-assigned)`;
+            request_auto_logs.push({ date: slot.date, pick: cover.name });
+            ctx.store.notify(b, {
+              userId: null, staffId: pickId, type: "replacement_requested",
+              message: `Auto-assigned: you cover ${req.date} (${slot.shopId}) because ${leaverName} is on leave. Reply to the owner if you cannot make it.`,
+            });
+          }
+          if (request_auto_logs.length > 0) {
+            const coverName = request_auto_logs.map((l) => l.pick).join(", ");
+            ctx.store.notify(b, {
+              userId: null, staffId: req.staffId, type: "replacement_accepted",
+              message: `Your leave on ${req.date} is approved — ${coverName} will cover your shift automatically.`,
+            });
+            for (const u of ctx.store.users.values()) {
+              if (u.businessId === b.id && u.role === "owner") {
+                ctx.store.notify(b, { userId: u.id, type: "info", message: `Advance leave ${req.date}: auto-assigned ${coverName} as replacement (≥3 days ahead).` });
+              }
+            }
+            const first = stillOpen.find((s) => s.staffId !== "unassigned")!;
+            autoAssigned = { staffId: first.staffId, staffName: request_auto_logs[0]!.pick };
+            pushAudit(b, `Advance-leave auto-replacement for ${req.date}: ${coverName}`, ctx, { entries: b.roster.entries });
+          }
+        }
 
-      // Tell the leaver who covers (only the slots this request vacated).
-      const coverNames = [...new Set(openSlots.filter((s) => s.staffId !== "unassigned").map((s) => requireStaffRecord(b, s.staffId).name))];
-      const stillOpenCount = openSlots.filter((s) => s.staffId === "unassigned").length;
-      const what = (req.kind ?? "offday") === "leave" ? "Leave" : "Off-day";
-      const coverNote = coverNames.length > 0
-        ? `${what} ${req.date} approved — ${coverNames.join(", ")} covers your shift that day.`
-        : stillOpenCount > 0
-          ? `${what} ${req.date} approved — your manager is arranging cover.`
-          : `${what} ${req.date} approved.`;
-      if (!swappedWith) ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_approved", message: coverNote });
-      return { allocated: true, request: req, warnings: b.roster.warnings, autoAssigned, swappedWith };
+        b.roster.warnings = rescanWarnings(b.roster);
+
+        // Tell the leaver who covers (only the slots this request vacated).
+        const coverNames = [...new Set(openSlots.filter((s) => s.staffId !== "unassigned").map((s) => requireStaffRecord(b, s.staffId).name))];
+        const stillOpenCount = openSlots.filter((s) => s.staffId === "unassigned").length;
+        const what = (req.kind ?? "offday") === "leave" ? "Leave" : "Off-day";
+        const coverNote = coverNames.length > 0
+          ? `${what} ${req.date} approved — ${coverNames.join(", ")} covers your shift that day.`
+          : stillOpenCount > 0
+            ? `${what} ${req.date} approved — your manager is arranging cover.`
+            : `${what} ${req.date} approved.`;
+        if (!swappedWith) ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_approved", message: coverNote });
+        return { allocated: true, request: req, warnings: b.roster.warnings, autoAssigned, swappedWith };
+      });
     },
   },
   {
@@ -1194,13 +1210,51 @@ function applyGivenOffDay(b: BusinessData, req: OffDayRequest): void {
       e.leaveByStaffId = req.staffId;
     }
   }
-  const latest = b.published[b.published.length - 1];
-  if (latest && latest.weekStart === req.weekStart) {
+  // Latest published copy OF THE LEAVE'S WEEK (not just the newest publish,
+  // which may be a different week).
+  const leaveWeek = mondayOf(req.date);
+  const latest = [...b.published].reverse().find((p) => p.weekStart === leaveWeek);
+  if (latest) {
     latest.entries = latest.entries.map((e) =>
       e.staffId === req.staffId && e.date === req.date
         ? { ...e, staffId: "unassigned", changeNote: `🔄 ${staffName} on leave (${req.reason ?? "unspecified"})${coverNote}`, leaveByStaffId: req.staffId }
         : e,
     );
+  }
+}
+
+/**
+ * Run `fn` with the live roster switched to `weekStart`. When that is not the
+ * week loaded on the owner screen, the target week's saved draft is loaded
+ * (or, if none, a copy of its latest published roster), `fn` works on it, the
+ * result is saved back as that week's draft, and the loaded week is restored.
+ * Lets approvals for any week mark and cover the right shifts.
+ */
+function withRosterWeek<T>(b: BusinessData, weekStart: string, fn: () => T): T {
+  if (weekStart === b.roster.weekStart) return fn();
+  if (!b.weekDrafts) b.weekDrafts = {};
+  const home = { weekStart: b.roster.weekStart, entries: b.roster.entries, warnings: b.roster.warnings, seed: b.roster.seed };
+  const saved = b.weekDrafts[weekStart];
+  const published = [...b.published].reverse().find((p) => p.weekStart === weekStart);
+  b.roster.weekStart = weekStart;
+  b.roster.entries = saved ? structuredClone(saved.entries) : published ? structuredClone(published.entries) : [];
+  b.roster.warnings = saved ? (structuredClone(saved.warnings) as typeof b.roster.warnings) : [];
+  b.roster.seed = saved?.seed ?? home.seed;
+  try {
+    const result = fn();
+    b.weekDrafts[weekStart] = {
+      entries: structuredClone(b.roster.entries),
+      warnings: structuredClone(b.roster.warnings),
+      seed: b.roster.seed,
+    };
+    // The response's warnings belong to the target week; the owner screen
+    // reloads its own (loaded) week afterwards.
+    return result;
+  } finally {
+    b.roster.weekStart = home.weekStart;
+    b.roster.entries = home.entries;
+    b.roster.warnings = home.warnings;
+    b.roster.seed = home.seed;
   }
 }
 

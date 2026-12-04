@@ -11,8 +11,8 @@ import {
 import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
 import { exportNodeToPng } from "../export";
 import {
-  addDaysIso, Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field,
-  hhmm, Loading, Modal, Select, useAction, useEffectOnce, useToast,
+  addDaysIso, Badge, Button, Card, ConfirmDialog, currentMondayIso, dayName, EmptyState, ErrorState, Field,
+  hhmm, Loading, Modal, Select, useAction, useEffectOnce, useToast, weekRangeLabel,
 } from "../ui";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -98,33 +98,31 @@ export function RosterPage() {
   const [ungiven, setUngiven] = useState<{ staffId: string; date: string; reason: string }[]>([]);
   const [showHours, setShowHours] = useState(false); // Yicheng's weekly-hours monitor
 
-  // Week selection: the dropdown switches the VIEW immediately — a saved draft
-  // for that week is restored (no data loss); an unsaved week is generated fresh.
-  const [weekOffset, setWeekOffset] = useState(0);
-  const selectedWeek = data ? addDaysIso(data.weekStart, weekOffset * 7) : "";
+  // Week selection by exact dates: the current calendar week through 4 weeks
+  // ahead, plus the loaded week if it falls outside that range. Picking one
+  // switches the VIEW immediately — a saved draft for that week is restored
+  // (no data loss); an unsaved week is generated fresh.
+  const weekOptions = useMemo(() => {
+    const first = currentMondayIso();
+    const weeks = Array.from({ length: 5 }, (_, i) => addDaysIso(first, i * 7));
+    if (data && !weeks.includes(data.weekStart)) weeks.push(data.weekStart);
+    return weeks.sort();
+  }, [data]);
   const doGenerate = () => run(async () => {
     setBusy(true);
-    const r = await api.generate(undefined, weekOffset !== 0 ? selectedWeek : undefined);
+    const r = await api.generate();
     setUngiven(r.ungivenOffDays ?? []);
     await load();
   }, data?.entries.length ? "Roster regenerated (pinned shifts kept)" : "Roster generated").finally(() => setBusy(false));
 
-  // Dropdown change = switch week now (restore saved draft or generate fresh),
-  // and reset the offset afterwards so the label tracks the active week.
-  const switchWeek = (offset: number) => {
-    setWeekOffset(offset);
-    if (!data) return;
-    const target = offset === 0
-      ? addDaysIso(data.weekStart, -7) // "This week" from a future week = go back
-      : addDaysIso(data.weekStart, offset * 7);
-    if (target === data.weekStart) return;
+  const switchWeek = (target: string) => {
+    if (!data || target === data.weekStart) return;
     setBusy(true);
     api.generate(undefined, target)
       .then(async (r) => {
         setUngiven(r.ungivenOffDays ?? []);
         await load();
-        setWeekOffset(0); // the active week IS the new week now
-        toast("info", r.restored ? `Switched to week ${target} (restored saved draft)` : `Generated week ${target}`);
+        toast("info", r.restored ? `Switched to ${weekRangeLabel(target)} (restored saved draft)` : `Generated ${weekRangeLabel(target)}`);
       })
       .catch((e) => toast("error", friendlyError(e)))
       .finally(() => setBusy(false));
@@ -195,7 +193,7 @@ export function RosterPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-navy-800">Shift Roster</h1>
-          <p className="text-xs text-slate-500">Week {data.weekStart} (Mon–Sun) · <Badge tone="amber">draft</Badge></p>
+          <p className="text-xs text-slate-500">{weekRangeLabel(data.weekStart)} (Mon–Sun) ·<Badge tone="amber">draft</Badge></p>
         </div>
         {/* Primary actions: always visible */}
         <div className="flex flex-wrap items-center gap-2">
@@ -214,10 +212,8 @@ export function RosterPage() {
           <option value="all">All branches</option>
           {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </Select>
-        <Select value={String(weekOffset)} onChange={(e) => switchWeek(Number(e.target.value))} className="w-36" title="Switch week (restores that week's saved draft)">
-          <option value="0">This week</option>
-          <option value="1">Next week</option>
-          <option value="2">In 2 weeks</option>
+        <Select value={data.weekStart} onChange={(e) => switchWeek(e.target.value)} disabled={busy} className="w-52" title="Switch week (restores that week's saved draft)">
+          {weekOptions.map((w) => <option key={w} value={w}>{weekRangeLabel(w)}</option>)}
         </Select>
         <Button variant="ghost" onClick={() => setShowHours(!showHours)} title="Staff weekly hours monitor">
           <Clock size={13} /> Hours
@@ -328,7 +324,7 @@ export function RosterPage() {
       {/* Off-screen table rendered for PNG export (html2canvas captures it). */}
       <div aria-hidden={true} className="fixed left-[-9999px] top-0">
         <div ref={exportTableRef} className="bg-white p-4" style={{ width: 900 }}>
-          <p className="mb-2 text-lg font-bold text-slate-900">ShiftCover Roster — Week {data?.weekStart}</p>
+          <p className="mb-2 text-lg font-bold text-slate-900">ShiftCover Roster — {data ? weekRangeLabel(data.weekStart) : ""}</p>
           <p className="mb-3 text-xs text-slate-500">Updated {new Date().toLocaleString()}</p>
           {visibleBranches.map((b) => (
             <div key={b.id} className="mb-4">
@@ -410,6 +406,10 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                         {groups[g]!.map((e) => {
                           const t = template(e.shiftTemplateId);
                           const open = e.staffId === "unassigned";
+                          // Approved leave on this slot: the leaver is crossed out and
+                          // the replacement shown under them (roster screen only —
+                          // the PNG export lists just whoever works the shift).
+                          const onLeave = e.leaveByStaffId && e.leaveByStaffId !== e.staffId ? e.leaveByStaffId : null;
                           return (
                             <button key={e.id}
                               onClick={() => (swapSel && swapSel.id !== e.id ? onSwap(swapSel, e) : swapSel ? setSwapSelLocal(e) : onEdit(e))}
@@ -418,8 +418,17 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                                   : open ? "border-red-300 bg-red-50 text-red-700"
                                   : e.status === "replacement" ? "border-emerald-300 bg-emerald-50 text-emerald-800"
                                   : "border-slate-200 bg-white text-navy-800"}`}>
+                              {onLeave && (
+                                <div className="flex items-center gap-1" title={e.changeNote}>
+                                  <span className="truncate text-slate-400 line-through decoration-red-500 decoration-2">{staffName(onLeave)}</span>
+                                  <span className="shrink-0 rounded bg-red-100 px-1 text-[9px] font-semibold uppercase text-red-600">leave</span>
+                                </div>
+                              )}
                               <div className="flex items-center justify-between gap-1">
-                                <span className="truncate font-semibold">{staffName(e.staffId)}</span>
+                                <span className="truncate font-semibold">
+                                  {onLeave && <span className="font-normal text-slate-400">↳ </span>}
+                                  {open && onLeave ? "OPEN — needs cover" : staffName(e.staffId)}
+                                </span>
                                 {e.pinned && <Pin size={10} className="shrink-0 text-navy-500" />}
                               </div>
                               <div className="text-slate-500">{hhmm(e.start)}–{hhmm(e.end)}</div>
@@ -428,7 +437,7 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                               )}
                               <div className="flex flex-wrap items-center gap-1">
                                 {e.ruleWarning && <Badge tone="amber">⚠</Badge>}
-                                {e.changeNote && !open && <span className="truncate text-[10px] italic text-slate-400" title={e.changeNote}>{e.changeNote}</span>}
+                                {e.changeNote && !open && !onLeave && <span className="truncate text-[10px] italic text-slate-400" title={e.changeNote}>{e.changeNote}</span>}
                               </div>
                               {t && <div className="text-[10px] text-slate-400">{t.name}</div>}
                               <div className="mt-1 flex justify-end gap-1.5 border-t border-slate-100 pt-1">
@@ -527,7 +536,12 @@ function TimelineView({ dates, day, setDay, entries, branches, staffName }: {
                     )}
                     {entries.filter((e) => e.date === date && e.shopId === branch.id).map((e) => (
                       <tr key={e.id} className="border-t border-slate-100">
-                        <td className="sticky left-0 bg-white px-1 py-1 font-medium text-navy-700 whitespace-nowrap">{staffName(e.staffId)}</td>
+                        <td className="sticky left-0 bg-white px-1 py-1 font-medium text-navy-700 whitespace-nowrap">
+                          {e.leaveByStaffId && e.leaveByStaffId !== e.staffId && (
+                            <span className="mr-1 font-normal text-slate-400 line-through decoration-red-500 decoration-2">{staffName(e.leaveByStaffId)}</span>
+                          )}
+                          {staffName(e.staffId)}
+                        </td>
                         {slots.map((s) => {
                           const work = e.start <= s && s < e.end;
                           const brk = e.breakStart !== undefined && e.breakEnd !== undefined && e.breakStart <= s && s < e.breakEnd;

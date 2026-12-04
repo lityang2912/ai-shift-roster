@@ -243,6 +243,26 @@ export function addDaysIso(date: string, n: number): string {
   return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
 }
 
+/** Monday (ISO date) of the calendar week containing today, local time. */
+export function currentMondayIso(): string {
+  const now = new Date();
+  const p = (x: number) => String(x).padStart(2, "0");
+  const today = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+  return addDaysIso(today, -((now.getDay() + 6) % 7));
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** Exact Mon–Sun range for a week, e.g. "7 – 13 Dec 2026" or "28 Dec 2026 – 3 Jan 2027". */
+export function weekRangeLabel(weekStart: string): string {
+  const end = addDaysIso(weekStart, 6);
+  const [y1, m1, d1] = weekStart.split("-").map(Number);
+  const [y2, m2, d2] = end.split("-").map(Number);
+  const mon = (m: number) => MONTHS[m - 1];
+  if (y1 !== y2) return `${d1} ${mon(m1!)} ${y1} – ${d2} ${mon(m2!)} ${y2}`;
+  if (m1 !== m2) return `${d1} ${mon(m1!)} – ${d2} ${mon(m2!)} ${y2}`;
+  return `${d1} – ${d2} ${mon(m2!)} ${y2}`;
+}
+
 export function useEffectOnce(fn: () => void) {
   useEffect(() => { fn(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
 }

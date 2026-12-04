@@ -56,6 +56,8 @@ export interface RosterEntry {
   pinned: boolean;
   ruleWarning: boolean;
   changeNote?: string;
+  /** Set when this slot was vacated by approved leave: the staff on leave. */
+  leaveByStaffId?: string;
 }
 
 export interface Warning {
@@ -401,7 +403,11 @@ export const api = {
   whatsappPublished: () => GET<{ weekStart: string; text: string }>("/api/staff-portal/export/whatsapp"),
 
   // staff portal
-  portalRoster: () => GET<{ weekStart: string; publishedAt: string; entries: RosterEntry[] }>("/api/staff-portal/roster"),
+  portalRoster: () => GET<{
+    weekStart: string; publishedAt: string; entries: RosterEntry[];
+    /** My shifts given up through approved leave (shown crossed out). */
+    leaveDays?: { id: string; date: string; shopId: string; start: number; end: number; reason: string | null; coverName: string | null }[];
+  }>("/api/staff-portal/roster"),
   portalReplacements: () => GET<{ requests: ReplacementRequest[] }>("/api/staff-portal/replacements"),
   respondReplacement: (id: string, action: "accept" | "decline") => PATCH<{ request: ReplacementRequest; entry?: RosterEntry }>(`/api/staff-portal/replacements/${id}`, { action }),
   portalAttendance: () => GET<{ records: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[] }>("/api/staff-portal/attendance"),

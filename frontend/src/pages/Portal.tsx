@@ -16,7 +16,7 @@ import {
 } from "../ui";
 
 interface PortalData {
-  roster: { weekStart: string; publishedAt: string; entries: RosterEntry[] } | null;
+  roster: Awaited<ReturnType<typeof api.portalRoster>> | null;
   replacements: ReplacementRequest[];
   offdays: OffDayRequest[];
 }
@@ -62,7 +62,8 @@ export function PortalPage() {
 
   const today = new Date().toISOString().slice(0, 10);
   const todayShifts = (data.roster?.entries ?? []).filter((e) => e.date === today);
-  const upcoming = (data.roster?.entries ?? []).filter((e) => e.date > today);
+  const upcoming = (data.roster?.entries ?? []).filter((e) => e.date > today)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
   const restDays = (data.roster ? 7 - new Set(data.roster.entries.map((e) => e.date)).size : 0);
   const pendingReps = data.replacements.filter((r) => r.status === "pending");
 
@@ -143,16 +144,30 @@ export function PortalPage() {
           <EmptyState title="No published shifts" />
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {data.roster.entries.map((e) => (
-              <div key={e.id} className={`rounded-lg border px-3 py-2 text-sm ${e.date === today ? "border-emerald-300 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+            {[
+              ...data.roster.entries.map((e) => ({ kind: "work" as const, key: e.id, date: e.date, start: e.start, e })),
+              ...(data.roster.leaveDays ?? []).map((l) => ({ kind: "leave" as const, key: `leave-${l.id}`, date: l.date, start: l.start, l })),
+            ].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start).map((item) => item.kind === "leave" ? (
+              <div key={item.key} className="rounded-lg border border-red-200 bg-red-50/60 px-3 py-2 text-sm">
                 <div className="flex justify-between">
-                  <span className="font-medium text-navy-700">{dayName(e.date)} {e.date.slice(5)}</span>
-                  <span className="text-slate-600">{hhmm(e.start)}–{hhmm(e.end)}</span>
+                  <span className="font-medium text-slate-400 line-through decoration-red-500 decoration-2">{dayName(item.l.date)} {item.l.date.slice(5)}</span>
+                  <span className="text-slate-400 line-through decoration-red-500 decoration-2">{hhmm(item.l.start)}–{hhmm(item.l.end)}</span>
                 </div>
-                {e.breakStart !== undefined && e.breakEnd !== undefined && (
-                  <p className="text-xs text-amber-700">☕ {hhmm(e.breakStart)}–{hhmm(e.breakEnd)}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                  <Badge tone="red">On leave{item.l.reason ? ` · ${item.l.reason}` : ""}</Badge>
+                  <span className="text-slate-600">{item.l.coverName ? `${item.l.coverName} covers` : "Cover being arranged"}</span>
+                </div>
+              </div>
+            ) : (
+              <div key={item.key} className={`rounded-lg border px-3 py-2 text-sm ${item.e.date === today ? "border-emerald-300 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                <div className="flex justify-between">
+                  <span className="font-medium text-navy-700">{dayName(item.e.date)} {item.e.date.slice(5)}</span>
+                  <span className="text-slate-600">{hhmm(item.e.start)}–{hhmm(item.e.end)}</span>
+                </div>
+                {item.e.breakStart !== undefined && item.e.breakEnd !== undefined && (
+                  <p className="text-xs text-amber-700">☕ {hhmm(item.e.breakStart)}–{hhmm(item.e.breakEnd)}</p>
                 )}
-                {e.status === "replacement" && <Badge tone="green" className="mt-1">replacement</Badge>}
+                {item.e.status === "replacement" && <Badge tone="green" className="mt-1">replacement</Badge>}
               </div>
             ))}
             <div className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-400">
