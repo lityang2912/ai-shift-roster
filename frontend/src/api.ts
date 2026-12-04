@@ -245,14 +245,18 @@ export function setToken(t: string | null): void {
   else localStorage.removeItem("shiftcover_token");
 }
 
+// Only the endpoints that CREATE a session skip the token. /api/auth/me and
+// /api/auth/change-password need it — stripping it from every /api/auth/ path
+// made /me return 401 right after login, which wiped the new session.
+const PUBLIC_AUTH_PATHS = ["/api/auth/login", "/api/auth/register"];
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const sendToken = token && !PUBLIC_AUTH_PATHS.includes(path) ? token : null;
   const res = await fetch(API_BASE + path, {
     method,
     headers: {
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      // Never attach a (possibly stale) token to auth endpoints — a leftover
-      // token from a previous session must not interfere with logging in.
-      ...(token && !path.startsWith("/api/auth/") ? { Authorization: `Bearer ${token}` } : {}),
+      ...(sendToken ? { Authorization: `Bearer ${sendToken}` } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -260,7 +264,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   let parsed: any = undefined;
   try { parsed = text ? JSON.parse(text) : undefined; } catch { parsed = text; }
   if (!res.ok) {
-    if (res.status === 401 && token) {
+    // Only expire the session if this request used the CURRENT token. A late
+    // 401 from an old token must not log out a session created after it.
+    if (res.status === 401 && sendToken && sendToken === token) {
       // Session expired/invalid — notify so the router redirects to login.
       setToken(null);
       sessionListeners.forEach((fn) => fn());

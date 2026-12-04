@@ -1,7 +1,7 @@
 // Auth context: holds the logged-in user + business, exposes login/logout,
 // and reacts to session expiry from the API client.
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, getToken, onSessionExpired, setToken, type UserInfo } from "./api";
 
 interface Business { id: string; name: string; weekStart: string }
@@ -23,18 +23,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [business, setBusiness] = useState<Business | null>(null);
   const [loading, setLoading] = useState(Boolean(getToken()));
 
+  // Request sequence guard: only the LATEST refresh may write state. A stale
+  // refresh (StrictMode double-mount, or one started before a login) resolving
+  // late can no longer clobber the newer session with nulls.
+  const refreshSeq = useRef(0);
   const refresh = useCallback(async () => {
-    if (!getToken()) { setUser(null); setBusiness(null); return; }
+    const seq = ++refreshSeq.current;
+    if (!getToken()) { if (seq === refreshSeq.current) { setUser(null); setBusiness(null); } return; }
     try {
       const me = await api.me();
+      if (seq !== refreshSeq.current) return; // superseded by a newer call
       setUser(me.user);
       setBusiness(me.business);
     } catch {
+      if (seq !== refreshSeq.current) return; // superseded — do not clear
       setToken(null);
       setUser(null);
       setBusiness(null);
     } finally {
-      setLoading(false);
+      if (seq === refreshSeq.current) setLoading(false);
     }
   }, []);
 
@@ -43,6 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => onSessionExpired(() => { setUser(null); setBusiness(null); }), []);
 
   const applyAuth = useCallback((r: { token: string; user: UserInfo; business?: Business }) => {
+    refreshSeq.current++; // invalidate any in-flight refresh using the old token
     setToken(r.token);
     setUser(r.user);
     setBusiness(r.business ?? null);

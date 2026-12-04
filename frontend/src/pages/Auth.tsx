@@ -1,7 +1,7 @@
 // Authentication pages: owner login, owner registration, staff login
 // (business id + username), and the temp-password change flow.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { CalendarDays } from "lucide-react";
 import { useAuth } from "../auth";
@@ -46,7 +46,7 @@ export function OwnerLoginPage() {
     setBusy(true);
     const ok = await run(async () => { await loginOwner(email, password); });
     setBusy(false);
-    if (ok) navigate("/ai");
+    if (ok) navigate("/ai", { replace: true });
   };
 
   return (
@@ -63,8 +63,13 @@ export function OwnerLoginPage() {
 }
 
 export function StaffLoginPage() {
-  const { loginStaff, logout, user } = useAuth();
+  const { loginStaff, user } = useAuth();
   const navigate = useNavigate();
+  // If a staff session exists (e.g. login committed right after navigate),
+  // move on to the portal automatically.
+  useEffect(() => {
+    if (user?.role === "staff") navigate("/portal", { replace: true });
+  }, [user, navigate]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -78,12 +83,12 @@ export function StaffLoginPage() {
       return;
     }
     setBusy(true);
-    // Logging in as staff replaces any existing session (e.g. the owner's) —
-    // the same browser can switch roles without being bounced to the owner app.
-    logout();
     try {
+      // The new login replaces any existing session token — no explicit logout
+      // needed (calling logout() first would null the user mid-flight and make
+      // the /portal redirect bounce back to the login page).
       await loginStaff(username.trim(), password);
-      navigate("/portal");
+      navigate("/portal", { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {
@@ -96,9 +101,6 @@ export function StaffLoginPage() {
       <form onSubmit={submit} className="flex flex-col gap-3">
         <Field label="Username"><Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. ali" autoComplete="username" autoFocus /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></Field>
-        {user && (
-          <p className="text-[11px] text-slate-400">Logging in will replace the current {user.role} session in this browser.</p>
-        )}
         {error && <p className="text-xs font-medium text-red-600">{error}</p>}
         <Button type="submit" loading={busy}>Log in</Button>
       </form>
