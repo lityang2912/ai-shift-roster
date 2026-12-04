@@ -13,7 +13,9 @@
 // ILMU_API_KEY stays in backend/.env and is never returned by any endpoint.
 
 import { createServer } from "node:http";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // Same lightweight .env loader as chatServer.ts (.env wins over inherited env).
 (function loadEnv() {
@@ -83,8 +85,43 @@ function extractIds(pattern: RegExp, pathname: string): string[] {
   return match ? match.slice(1) : [];
 }
 
+// Production: serve the built frontend (frontend/dist) from this same server,
+// so the public link is ONE service: the page and /api share an origin and
+// the AI key stays here, server-side. Skipped when dist/ is absent (dev uses
+// Vite on :5173 with its /api proxy). FRONTEND_DIST overrides the location.
+const FRONTEND_DIST = resolve(process.env.FRONTEND_DIST ?? fileURLToPath(new URL("../frontend/dist", import.meta.url)));
+const hasFrontend = existsSync(join(FRONTEND_DIST, "index.html"));
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".ico": "image/x-icon", ".webp": "image/webp", ".woff": "font/woff", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
+};
+
+/** Serve a frontend file, or index.html for client-side routes. False = not handled. */
+function serveFrontend(pathname: string, res: import("node:http").ServerResponse, headOnly: boolean): boolean {
+  if (!hasFrontend) return false;
+  let file = resolve(FRONTEND_DIST, "." + decodeURIComponent(pathname));
+  if (file !== FRONTEND_DIST && !file.startsWith(FRONTEND_DIST + sep)) return false; // no ../ escapes
+  const isFile = existsSync(file) && statSync(file).isFile();
+  if (!isFile) {
+    if (extname(pathname)) return false; // a missing asset is a real 404
+    file = join(FRONTEND_DIST, "index.html"); // SPA route like /roster or /portal
+  }
+  const hashed = file.includes(sep + "assets" + sep);
+  res.writeHead(200, {
+    "Content-Type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
+    "Cache-Control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
+  });
+  res.end(headOnly ? undefined : readFileSync(file));
+  return true;
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
+
+  if ((req.method === "GET" || req.method === "HEAD") && !url.pathname.startsWith("/api/") && url.pathname !== "/api") {
+    try { if (serveFrontend(url.pathname, res, req.method === "HEAD")) return; } catch { /* fall through to 404 */ }
+  }
 
   if (req.method === "OPTIONS") {
     sendJson(res, 204, {});
@@ -132,5 +169,6 @@ server.listen(PORT, () => {
   console.log(`  scheduling  : /api/roster/*, /api/staff, /api/branches, /api/shift-templates, /api/settings`);
   console.log(`  workflow    : /api/offdays, /api/replacements, /api/staff-portal/*, /api/attendance, /api/notifications`);
   console.log(`  AI chat     : /api/chat/* (owner-only, shared roster state)`);
+  console.log(`  frontend    : ${hasFrontend ? `serving ${FRONTEND_DIST}` : "not built (dev: use Vite on :5173)"}`);
   console.log(`  NOTE: state mirrored to data/store.json (atomic write, reloaded on start); ILMU key stays server-side.`);
 });

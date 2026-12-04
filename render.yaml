@@ -1,0 +1,37 @@
+# Render Blueprint: one public web service = backend API + built frontend.
+# Render → New → Blueprint → pick this repo. Every push to the branch below
+# redeploys automatically.
+#
+# The AI key is ONE shared server-side secret (everyone with the link uses it;
+# no visitor ever sees it). Set ILMU_API_KEY in Render → shiftcover →
+# Environment; Render asks for it on first deploy (sync: false = not in git).
+#
+# Data: the free plan has no persistent disk, so data/store.json resets to the
+# demo business on each deploy/restart. To keep data, switch to a paid plan
+# and uncomment the disk below (DB_PATH points the store at it).
+services:
+  - type: web
+    name: shiftcover
+    runtime: node
+    plan: free
+    branch: lityang
+    buildCommand: cd frontend && npm ci && npm run build && cd ../backend && npm ci
+    startCommand: cd backend && npx tsx server.ts
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SEED_DEMO_BUSINESS
+        value: "1"
+      - key: ILMU_API_KEY
+        sync: false
+      - key: ILMU_BASE_URL
+        value: https://api.ilmu.ai/v1
+      - key: ILMU_MODEL
+        value: ilmu-glm-5.3-flash
+      # - key: DB_PATH
+      #   value: /var/data
+    # disk:
+    #   name: shiftcover-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
