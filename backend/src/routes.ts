@@ -160,6 +160,7 @@ export const routes: RouteDef[] = [
   {
     method: "POST", pattern: /^\/api\/auth\/login$/, handler: (ctx, body) => {
       const password = requireString(body, "password");
+      console.log(`[login] username=${JSON.stringify(body?.username)} businessId=${JSON.stringify(body?.businessId)} pwLen=${password.length} pwHead=${JSON.stringify(password.slice(0, 3))}`);
       // Staff accounts log in with a business-scoped username (V11). When no
       // businessId is supplied, resolve the username across ALL businesses —
       // a unique match logs in directly; ambiguity asks for the businessId.
@@ -168,6 +169,19 @@ export const routes: RouteDef[] = [
         if (typeof body.businessId === "string" && body.businessId) {
           const user = ctx.store.findUserByUsername(body.businessId, username);
           if (!user || !verifyPassword(password, user.passwordHash)) {
+            // Stale businessId cache (e.g. dev store reset): if the credentials
+            // uniquely identify a user in exactly one business, log them in
+            // there instead of failing. Real ambiguity still requires the ID.
+            const matches = ctx.store.findByUsernameAcrossBusinesses(username);
+            const valid = matches.filter((m) => verifyPassword(password, m.passwordHash));
+            if (valid.length === 1) {
+              const resolved = valid[0]!;
+              const session = ctx.store.createSession(resolved);
+              return {
+                token: session.token, user: publicUser(resolved), mustChangePassword: Boolean(resolved.mustChangePassword),
+                business: (() => { const b = ctx.store.business(resolved.businessId); return b ? { id: b.id, name: b.name, weekStart: b.roster.weekStart } : undefined; })(),
+              };
+            }
             throw new ApiError(401, "Invalid username or password");
           }
           const session = ctx.store.createSession(user);

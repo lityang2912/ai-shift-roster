@@ -84,7 +84,12 @@ export function StaffLoginPage() {
     setBusy(true);
     if (businessId.trim()) localStorage.setItem("shiftcover_staff_biz", businessId.trim());
     try {
-      await loginStaff(username.trim(), password, businessId.trim() || undefined);
+      const r = await loginStaff(username.trim(), password, businessId.trim() || undefined);
+      void r;
+      // Refresh the cached business ID from the session so a stale value can't
+      // break the next login (dev-store resets change the ID).
+      const me = await api.me();
+      if (me.business?.id) localStorage.setItem("shiftcover_staff_biz", me.business.id);
       navigate("/portal");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Login failed";
