@@ -6,7 +6,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ChevronLeft, ChevronRight, Clock, ImageIcon, List, Pin,
-  Plus, RefreshCw, Send, Shuffle, Users,
+  RefreshCw, Send, Users,
 } from "lucide-react";
 import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
 import { exportNodeToPng } from "../export";
@@ -41,6 +41,29 @@ export function RosterPage() {
   const [editEntry, setEditEntry] = useState<RosterEntry | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [whatsapp, setWhatsapp] = useState<string | null>(null);
+  const [swapSel, setSwapSel] = useState<RosterEntry | null>(null); // first chip of a swap pair
+  const [addDate, setAddDate] = useState<string | null>(null);
+  const [addShop, setAddShop] = useState<string | null>(null);
+
+  // GUI swap: first chip selected, second clicked → confirm dialog with
+  // rule warnings (same API as the old Swap modal).
+  const [swapConfirm, setSwapConfirm] = useState<{ a: RosterEntry; b: RosterEntry } | null>(null);
+  const doGuiSwap = (a: RosterEntry, b: RosterEntry) => {
+    setSwapConfirm({ a, b });
+  };
+  const confirmGuiSwap = async (force?: boolean) => {
+    if (!swapConfirm) return;
+    try {
+      await api.swap(swapConfirm.a.id, swapConfirm.b.id, force);
+      await load();
+      toast("success", `Swapped ${staffName(swapConfirm.a.staffId)} ↔ ${staffName(swapConfirm.b.staffId)}`);
+      setSwapConfirm(null); setSwapSel(null);
+    } catch (err: any) {
+      if (err?.details?.violations && !force) { setSwapViolations(err.details.violations as string[]); }
+      else toast("error", friendlyError(err));
+    }
+  };
+  const [swapViolations, setSwapViolations] = useState<string[] | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const exportTableRef = useRef<HTMLDivElement>(null);
 
@@ -58,7 +81,6 @@ export function RosterPage() {
       setExportBusy(false);
     }
   };
-  const [swapOpen, setSwapOpen] = useState(false);
 
   const toast = useToast();
   const run = useAction();
@@ -183,10 +205,16 @@ export function RosterPage() {
         </Button>
       </div>
 
-      {/* Edit actions: secondary row */}
+      {/* Edit actions: all roster editing happens directly on the grid —
+          click a staff chip to edit/move, click a day cell's "+ add" to add,
+          use "Swap with…" on a chip to pick the swap partner. */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => setAddOpen(true)} variant="secondary"><Plus size={14} /> Add shift</Button>
-        <Button onClick={() => setSwapOpen(true)} variant="secondary"><Shuffle size={14} /> Swap</Button>
+        {swapSel && (
+          <span className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">
+            Swapping {staffName(swapSel.staffId)} ({dayName(swapSel.date)}) — click another chip to complete
+            <button className="ml-2 underline" onClick={() => setSwapSel(null)}>cancel</button>
+          </span>
+        )}
         <Button variant="secondary" onClick={doExport}>WhatsApp export</Button>
         <Button variant="secondary" onClick={doExportImage} loading={exportBusy} title="Download the roster as a table image (PNG)">
           <ImageIcon size={14} /> Export image
@@ -218,7 +246,9 @@ export function RosterPage() {
       ) : view === "week" ? (
         <WeekView dates={dates} entries={entries} branches={visibleBranches}
           staffName={staffName} template={template}
-          onEdit={setEditEntry} onPin={togglePin} onRemove={(e) => setRemoveTarget(e)} onAdd={() => setAddOpen(true)} />
+          onEdit={setEditEntry} onPin={togglePin} onRemove={(e) => setRemoveTarget(e)}
+          onAdd={(shopId, date) => { setAddDate(date); setAddShop(shopId); setAddOpen(true); }}
+          onSwap={doGuiSwap} onSwapSel={setSwapSel} swapSel={swapSel} />
       ) : (
         <TimelineView dates={dates} day={day} setDay={setDay} entries={entries} branches={visibleBranches}
           staffName={staffName} />
@@ -252,9 +282,29 @@ export function RosterPage() {
 
       <EditEntryModal entry={editEntry} onClose={() => setEditEntry(null)} reload={load}
         staff={staff} templates={templates} dates={dates} />
-      <AddEntryModal open={addOpen} onClose={() => setAddOpen(false)} reload={load}
-        staff={staff} templates={templates} dates={dates} defaultDate={dates[0]!} />
-      <SwapModal open={swapOpen} onClose={() => setSwapOpen(false)} reload={load} entries={entries} staff={staff} />
+      <AddEntryModal open={addOpen} onClose={() => { setAddOpen(false); setAddDate(null); setAddShop(null); }} reload={load}
+        staff={staff} templates={templates} dates={dates} defaultDate={addDate ?? dates[0]!} defaultShopId={addShop ?? undefined} />
+
+      {/* GUI swap confirmation (two chips clicked on the grid) */}
+      <ConfirmDialog
+        open={swapConfirm !== null} busy={busy} title="Swap these shifts?"
+        confirmLabel={swapViolations ? "Swap anyway (pins + flags)" : "Swap"}
+        tone={swapViolations ? "danger" : "success"}
+        message={swapConfirm ? (
+          <div className="space-y-1 text-xs">
+            <p>{staffName(swapConfirm.a.staffId)} ({dayName(swapConfirm.a.date)} {hhmm(swapConfirm.a.start)}–{hhmm(swapConfirm.a.end)})</p>
+            <p className="text-center font-bold">⇄</p>
+            <p>{staffName(swapConfirm.b.staffId)} ({dayName(swapConfirm.b.date)} {hhmm(swapConfirm.b.start)}–{hhmm(swapConfirm.b.end)})</p>
+            {swapViolations && (
+              <div className="mt-2 rounded bg-red-50 p-2 text-red-700">
+                <p className="font-semibold">Rule warnings:</p>
+                <ul className="list-inside list-disc">{swapViolations.map((v) => <li key={v}>{v}</li>)}</ul>
+              </div>
+            )}
+          </div>
+        ) : ""}
+        onConfirm={() => void confirmGuiSwap(Boolean(swapViolations))}
+        onCancel={() => { setSwapConfirm(null); setSwapViolations(null); setSwapSel(null); }} />
 
       {/* Off-screen table rendered for PNG export (html2canvas captures it). */}
       <div aria-hidden={true} className="fixed left-[-9999px] top-0">
@@ -306,17 +356,21 @@ export function RosterPage() {
 }
 
 // ── Weekly grid ──────────────────────────────────────────────────────────────
-function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin, onRemove, onAdd }: {
+function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin, onRemove, onAdd, onSwap, swapSel, onSwapSel }: {
   dates: string[]; entries: RosterEntry[]; branches: Branch[];
   staffName: (id: string) => string;
   template: (id: string) => ShiftTemplate | undefined;
-  onEdit: (e: RosterEntry) => void; onPin: (e: RosterEntry) => void; onRemove: (e: RosterEntry) => void; onAdd: () => void;
+  onEdit: (e: RosterEntry) => void; onPin: (e: RosterEntry) => void; onRemove: (e: RosterEntry) => void;
+  onAdd: (shopId: string, date: string) => void;
+  onSwap: (a: RosterEntry, b: RosterEntry) => void;
+  swapSel: RosterEntry | null;
+  onSwapSel: (e: RosterEntry | null) => void;
 }) {
+  const setSwapSelLocal = (e: RosterEntry) => onSwapSel(e);
   return (
     <div className="space-y-4">
       {branches.map((branch) => (
-        <Card key={branch.id} title={<span className="flex items-center gap-2"><span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: branch.colour }} />{branch.name}</span>}
-          actions={<button onClick={onAdd} className="text-xs font-medium text-navy-600 hover:underline">+ add shift</button>}>
+        <Card key={branch.id} title={<span className="flex items-center gap-2"><span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: branch.colour }} />{branch.name}</span>}>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-7">
             {dates.map((date) => {
               const dayEntries = entries.filter((e) => e.shopId === branch.id && e.date === date && e.staffId !== undefined);
@@ -339,9 +393,11 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                           const t = template(e.shiftTemplateId);
                           const open = e.staffId === "unassigned";
                           return (
-                            <button key={e.id} onClick={() => onEdit(e)}
+                            <button key={e.id}
+                              onClick={() => (swapSel && swapSel.id !== e.id ? onSwap(swapSel, e) : swapSel ? setSwapSelLocal(e) : onEdit(e))}
                               className={`w-full rounded-md border px-1.5 py-1 text-left text-[11px] transition-colors hover:border-navy-400
-                                ${open ? "border-red-300 bg-red-50 text-red-700"
+                                ${swapSel?.id === e.id ? "border-amber-400 bg-amber-50"
+                                  : open ? "border-red-300 bg-red-50 text-red-700"
                                   : e.status === "replacement" ? "border-emerald-300 bg-emerald-50 text-emerald-800"
                                   : "border-slate-200 bg-white text-navy-800"}`}>
                               <div className="flex items-center justify-between gap-1">
@@ -377,6 +433,11 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                       </div>
                     </div>
                   ))}
+                  <button
+                    onClick={() => onAdd(branch.id, date)}
+                    className="mt-1 w-full rounded-md border border-dashed border-slate-300 py-1 text-[11px] font-medium text-slate-400 hover:border-navy-400 hover:text-navy-600">
+                    + add
+                  </button>
                 </div>
               );
             })}
@@ -501,7 +562,7 @@ function EditEntryModal({ entry, onClose, reload, staff, templates, dates }: {
   staff: Staff[]; templates: ShiftTemplate[]; dates: string[];
 }) {
   const [staffId, setStaffId] = useState("");
-  const [shiftTemplateId, setShiftTemplateId] = useState("");
+  const [shiftTemplateId, setShiftTemplateId] = useState(entry?.shiftTemplateId ?? "");
   const [pinned, setPinned] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmForce, setConfirmForce] = useState(false);
@@ -571,11 +632,11 @@ function EditEntryModal({ entry, onClose, reload, staff, templates, dates }: {
 }
 
 // ── Add shift modal ──────────────────────────────────────────────────────────
-function AddEntryModal({ open, onClose, reload, staff, templates, dates, defaultDate }: {
+function AddEntryModal({ open, onClose, reload, staff, templates, dates, defaultDate, defaultShopId }: {
   open: boolean; onClose: () => void; reload: () => Promise<void>;
-  staff: Staff[]; templates: ShiftTemplate[]; dates: string[]; defaultDate: string;
+  staff: Staff[]; templates: ShiftTemplate[]; dates: string[]; defaultDate: string; defaultShopId?: string;
 }) {
-  const [shiftTemplateId, setShiftTemplateId] = useState("");
+  const [shiftTemplateId, setShiftTemplateId] = useState(defaultShopId ? (templates.find((t) => t.shopId === defaultShopId)?.id ?? "") : "");
   const [date, setDate] = useState(defaultDate);
   const [staffId, setStaffId] = useState("unassigned");
   const [busy, setBusy] = useState(false);
@@ -679,74 +740,3 @@ function HoursMonitor({ entries, staff }: { entries: RosterEntry[]; staff: Staff
 }
 
 // ── Swap modal (P3) ──────────────────────────────────────────────────────────
-function SwapModal({ open, onClose, reload, entries, staff }: {
-  open: boolean; onClose: () => void; reload: () => Promise<void>;
-  entries: RosterEntry[]; staff: Staff[];
-}) {
-  const [idA, setIdA] = useState("");
-  const [idB, setIdB] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [conflicts, setConflicts] = useState<string[] | null>(null);
-  const toast = useToast();
-
-  const staffName = (id: string) => (id === "unassigned" ? "OPEN" : staff.find((s) => s.id === id)?.name ?? id);
-  const swappable = entries.filter((e) => !e.pinned);
-  const a = entries.find((e) => e.id === idA);
-  const b = entries.find((e) => e.id === idB);
-
-  const submit = async (force?: boolean) => {
-    setBusy(true);
-    setConflicts(null);
-    try {
-      await api.swap(idA, idB, force);
-      await reload();
-      toast("success", "Shifts swapped");
-      onClose();
-    } catch (err: any) {
-      if (err?.details?.violations) setConflicts(err.details.violations as string[]);
-      else toast("error", friendlyError(err));
-    } finally { setBusy(false); }
-  };
-
-  return (
-    <Modal open={open} title="Swap two shifts" onClose={onClose}>
-      <div className="space-y-3">
-        <p className="text-xs text-slate-500">The two staff assignments are exchanged atomically and validated together. Pinned shifts are protected.</p>
-        <Field label="Shift A">
-          <Select value={idA} onChange={(e) => setIdA(e.target.value)}>
-            <option value="">Select…</option>
-            {swappable.map((e) => (
-              <option key={e.id} value={e.id}>{staffName(e.staffId)} — {WEEKDAYS[(new Date(`${e.date}T12:00:00`).getDay() + 6) % 7]} {e.date.slice(5)} {hhmm(e.start)}–{hhmm(e.end)}</option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Shift B">
-          <Select value={idB} onChange={(e) => setIdB(e.target.value)}>
-            <option value="">Select…</option>
-            {swappable.filter((e) => e.id !== idA).map((e) => (
-              <option key={e.id} value={e.id}>{staffName(e.staffId)} — {WEEKDAYS[(new Date(`${e.date}T12:00:00`).getDay() + 6) % 7]} {e.date.slice(5)} {hhmm(e.start)}–{hhmm(e.end)}</option>
-            ))}
-          </Select>
-        </Field>
-        {a && b && (
-          <div className="rounded-lg bg-slate-50 p-3 text-xs">
-            <p className="mb-1 font-semibold text-navy-700">Preview</p>
-            <p>{staffName(a.staffId)} moves to {WEEKDAYS[(new Date(`${b.date}T12:00:00`).getDay() + 6) % 7]} {b.date} {hhmm(b.start)}–{hhmm(b.end)}</p>
-            <p>{staffName(b.staffId)} moves to {WEEKDAYS[(new Date(`${a.date}T12:00:00`).getDay() + 6) % 7]} {a.date} {hhmm(a.start)}–{hhmm(a.end)}</p>
-          </div>
-        )}
-        {conflicts && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-            <p className="mb-1 flex items-center gap-1.5 font-semibold"><AlertTriangle size={13} /> Scheduling conflicts</p>
-            <ul className="list-inside list-disc">{conflicts.map((v) => <li key={v}>{v.replaceAll("_", " ").toLowerCase()}</li>)}</ul>
-            <Button className="mt-2" variant="danger" onClick={() => submit(true)} loading={busy}>Swap anyway (pinned + flagged)</Button>
-          </div>
-        )}
-        <div className="flex justify-end gap-2 pt-1">
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => submit(false)} loading={busy} disabled={!idA || !idB || idA === idB}><Shuffle size={13} /> Swap</Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
