@@ -27,7 +27,7 @@ import { readFileSync, existsSync } from "node:fs";
 
 import { InMemoryStore } from "./src/store";
 import { ApiError, sendJson, readBody, requireAuth } from "./src/api";
-import { allRoutes, type RouteDef } from "./src/routes";
+import { allRoutes, reconcileLeaveMarkers, type RouteDef } from "./src/routes";
 import { chatRoutes } from "./src/chatRoutes";
 import type { ApiContext } from "./src/api";
 
@@ -38,6 +38,17 @@ const store = new InMemoryStore();
 // everything. data/ is gitignored. Tests override the location via DB_PATH so
 // they never see (or clobber) the developer's live data.
 store.enablePersistence(process.env.DB_PATH ?? "data");
+
+// One-off repair of leave approved under the old flow: bring the published
+// "on leave" markers into the owner's drafts (idempotent; no-op once fixed).
+{
+  let repaired = 0;
+  for (const b of store.businesses.values()) repaired += reconcileLeaveMarkers(b);
+  if (repaired > 0) {
+    store.save();
+    console.log(`  leave markers: repaired ${repaired} draft slot(s) from published rosters`);
+  }
+}
 
 // SEED_DEMO_BUSINESS=1 bootstraps a demo owner + demo business with sample
 // data at startup (for tests/evaluation). Replaces the removed self-service

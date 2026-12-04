@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import path from "node:path";
+import { stopServer } from "./stopServer";
 
 const PORT = 5010 + Math.floor(Math.random() * 20);
 const BASE = `http://localhost:${PORT}`;
@@ -84,7 +85,7 @@ beforeAll(async () => {
   expect(myShiftDates.length, "test staff should get shifts in the generated week").toBeGreaterThan(0);
 }, 60_000);
 
-afterAll(() => { server?.kill(); });
+afterAll(() => { stopServer(server); });
 
 describe("request off day vs apply leave", () => {
   it("off day can be any date — even one with no shift and outside the roster week", async () => {
@@ -206,5 +207,41 @@ describe("request off day vs apply leave", () => {
     const slots = draft.filter((e) => e.leaveByStaffId === staffId && e.date === date);
     expect(slots.length).toBeGreaterThan(0);
     for (const s of slots) expect(s.changeNote).toMatch(/on leave .*→ .+ covers/);
+  });
+
+  it("owner gets day-swap suggestions for a leave slot and can apply one", async () => {
+    if (myShiftDates.length < 2) return;
+    const date = myShiftDates[1]!;
+    let draft = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.entries as any[];
+    const slot = draft.find((e) => e.leaveByStaffId === staffId && e.date === date && e.shopId !== "shop-c");
+    expect(slot, "approved leave slot from the earlier test").toBeTruthy();
+    // Undo the automatic cover (as if it fell through): if approval swapped
+    // days, hand the leaver's taken-over day back to the partner, then re-open
+    // the leave slot.
+    const taken = draft.find((e) => e.staffId === staffId && (e.changeNote ?? "").includes(`instead of ${date}`));
+    if (taken && slot.staffId !== "unassigned") {
+      expect((await api("PATCH", `/api/roster/draft/entries/${taken.id}`, { token: ownerTok, body: { staffId: slot.staffId } })).status).toBe(200);
+    }
+    expect((await api("PATCH", `/api/roster/draft/entries/${slot.id}`, { token: ownerTok, body: { staffId: "unassigned" } })).status).toBe(200);
+
+    const opts = await api("GET", `/api/roster/draft/entries/${slot.id}/swap-options`, { token: ownerTok });
+    expect(opts.status).toBe(200);
+    expect(opts.body.leaverId).toBe(staffId);
+    expect(opts.body.options.length).toBeGreaterThan(0);
+    const pick = opts.body.options[0];
+    expect(pick.date).not.toBe(date);
+
+    const swap = await api("POST", `/api/roster/draft/entries/${slot.id}/day-swap`, { token: ownerTok, body: { partnerEntryId: pick.partnerEntryId } });
+    expect(swap.status).toBe(200);
+    draft = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.entries as any[];
+    const after = draft.find((e) => e.id === slot.id);
+    expect(after.staffId).toBe(pick.staffId);
+    expect(after.changeNote).toMatch(/on leave .*→ .+ covers \(day swap\)/);
+    expect(draft.find((e) => e.id === pick.partnerEntryId).staffId).toBe(staffId);
+
+    // Not a leave slot → 422; stale pick → 409.
+    const normal = draft.find((e) => !e.leaveByStaffId && e.staffId !== "unassigned");
+    expect((await api("GET", `/api/roster/draft/entries/${normal.id}/swap-options`, { token: ownerTok })).status).toBe(422);
+    expect((await api("POST", `/api/roster/draft/entries/${slot.id}/day-swap`, { token: ownerTok, body: { partnerEntryId: pick.partnerEntryId } })).status).toBe(409);
   });
 });

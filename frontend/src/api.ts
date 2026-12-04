@@ -327,6 +327,13 @@ export const api = {
   draft: () => GET<DraftRoster>("/api/roster/draft"),
   generate: (seed?: number, weekStart?: string) => POST<{ weekStart: string; entries: RosterEntry[]; warnings: Warning[]; pinnedCount: number; restored?: boolean; ungivenOffDays?: { requestId: string; staffId: string; date: string; reason: string }[] }>("/api/roster/generate", { ...(seed !== undefined ? { seed } : {}), ...(weekStart ? { weekStart } : {}) }),
   addEntry: (b: { shiftTemplateId: string; date: string; staffId?: string; force?: boolean }) => POST<{ entry: RosterEntry; warnings: Warning[] }>("/api/roster/draft/entries", b),
+  /** Day-swap suggestions for a slot vacated by approved leave. */
+  swapOptions: (entryId: string) => GET<{
+    entryId: string; leaverId: string; leaverName: string;
+    options: { partnerEntryId: string; staffId: string; staffName: string; date: string; shopId: string; start: number; end: number }[];
+  }>(`/api/roster/draft/entries/${entryId}/swap-options`),
+  applyDaySwap: (entryId: string, partnerEntryId: string) =>
+    POST<{ entry: RosterEntry; partnerEntry: RosterEntry; warnings: Warning[] }>(`/api/roster/draft/entries/${entryId}/day-swap`, { partnerEntryId }),
   editEntry: (id: string, b: { staffId?: string; shiftTemplateId?: string; date?: string; pinned?: boolean }) => PATCH<{ entry: RosterEntry; warnings: Warning[] }>(`/api/roster/draft/entries/${id}`, b),
   removeEntry: (id: string) => DEL<{ removed: string; warnings: Warning[] }>(`/api/roster/draft/entries/${id}`),
   publish: () => POST<{ published: { weekStart: string; publishedAt: string; publishedBy: string; entries: RosterEntry[] } }>("/api/roster/publish"),

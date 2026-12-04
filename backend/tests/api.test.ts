@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rmSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
+import { stopServer } from "./stopServer";
 
 const PORT = 4700 + Math.floor(Math.random() * 200);
 const BASE = `http://localhost:${PORT}`;
@@ -33,7 +34,7 @@ async function api(method: string, path: string, opts: { token?: string; body?: 
 
 beforeAll(async () => {
   const dbPath = path.resolve(__dirname, "..", "data", `test-api-${PORT}.db.json`);
-  rmSync(dbPath, { force: true });
+  rmSync(dbPath, { force: true, recursive: true }); // DB_PATH is a folder (holds store.json)
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
     env: { ...process.env, PORT: String(PORT), DB_PATH: path.resolve(__dirname, "..", "data", `test-api-${PORT}.db.json`), SEED_DEMO_BUSINESS: "1" },
@@ -52,7 +53,7 @@ beforeAll(async () => {
 }, 40000);
 
 afterAll(() => {
-  server?.kill();
+  stopServer(server);
 });
 
 describe("health", () => {

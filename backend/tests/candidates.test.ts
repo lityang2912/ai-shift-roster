@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import path from "node:path";
+import { stopServer } from "./stopServer";
 
 const PORT = 4960 + Math.floor(Math.random() * 40);
 const BASE = `http://localhost:${PORT}`;
@@ -35,9 +36,7 @@ beforeAll(async () => {
 }, 40000);
 
 afterAll(() => {
-  if (process.platform === "win32" && server?.pid) {
-    spawn("taskkill", ["/PID", String(server.pid), "/T", "/F"], { stdio: "ignore" });
-  } else server?.kill();
+  stopServer(server);
 });
 
 describe("candidates endpoint (ported from Lityang's serve.ts)", () => {

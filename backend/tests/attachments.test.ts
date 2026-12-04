@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import path from "node:path";
+import { stopServer } from "./stopServer";
 
 const PORT = 4900 + Math.floor(Math.random() * 100);
 const BASE = `http://localhost:${PORT}`;
@@ -34,6 +35,9 @@ async function api(method: string, p: string, opts: { token?: string; body?: any
 }
 
 beforeAll(async () => {
+  // DB_PATH is a folder (holds store.json). Clear any leftover from an earlier
+  // run on the same port, or the old data makes "f9staff" already exist.
+  rmSync(path.resolve(__dirname, "..", "data", `test-attachments-${PORT}.db.json`), { force: true, recursive: true });
   server = spawn("npx", ["tsx", "server.ts"], {
     cwd: path.resolve(__dirname, ".."),
     env: { ...process.env, PORT: String(PORT), DB_PATH: path.resolve(__dirname, "..", "data", `test-attachments-${PORT}.db.json`), SEED_DEMO_BUSINESS: "1" },
@@ -80,7 +84,9 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  rmSync(path.resolve(__dirname, "..", "data", "test-attachments-"+PORT+".db.json"), { force: true }); server?.kill(); });
+  stopServer(server);
+  rmSync(path.resolve(__dirname, "..", "data", "test-attachments-"+PORT+".db.json"), { force: true, recursive: true });
+});
 
 describe("F9 leave reason + attachments", () => {
   it("rejects an invalid reason category", async () => {

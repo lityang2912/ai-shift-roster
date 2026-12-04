@@ -5,7 +5,7 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ChevronLeft, ChevronRight, Clock, ImageIcon, List, Pin,
+  AlertTriangle, ArrowLeftRight, ChevronLeft, ChevronRight, Clock, ImageIcon, List, Pin,
   Plus, RefreshCw, Send, Users,
 } from "lucide-react";
 import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
@@ -295,7 +295,7 @@ export function RosterPage() {
         onConfirm={confirmRemove} onCancel={() => setRemoveTarget(null)} />
 
       <EditEntryModal entry={editEntry} onClose={() => setEditEntry(null)} reload={load}
-        staff={staff} templates={templates} dates={dates} />
+        staff={staff} templates={templates} dates={dates} branches={branches} />
       <AddEntryModal open={addOpen} onClose={() => { setAddOpen(false); setAddDate(null); setAddShop(null); }} reload={load}
         staff={staff} templates={templates} dates={dates} branches={branches}
         defaultDate={addDate ?? dates[0]!} defaultShopId={addShop ?? undefined} />
@@ -584,9 +584,9 @@ function TimelineView({ dates, day, setDay, entries, branches, staffName }: {
 }
 
 // ── Edit shift modal ─────────────────────────────────────────────────────────
-function EditEntryModal({ entry, onClose, reload, staff, templates, dates }: {
+function EditEntryModal({ entry, onClose, reload, staff, templates, dates, branches }: {
   entry: RosterEntry | null; onClose: () => void; reload: () => Promise<void>;
-  staff: Staff[]; templates: ShiftTemplate[]; dates: string[];
+  staff: Staff[]; templates: ShiftTemplate[]; dates: string[]; branches: Branch[];
 }) {
   const [staffId, setStaffId] = useState("");
   const [shiftTemplateId, setShiftTemplateId] = useState(entry?.shiftTemplateId ?? "");
@@ -627,6 +627,9 @@ function EditEntryModal({ entry, onClose, reload, staff, templates, dates }: {
             <Badge tone="grey">{hhmm(entry.start)}–{hhmm(entry.end)}</Badge>
             {entry.status === "replacement" && <Badge tone="green">replacement</Badge>}
           </div>
+          {entry.leaveByStaffId && entry.leaveByStaffId !== entry.staffId && (
+            <SwapSuggestions entry={entry} branches={branches} onApplied={async () => { await reload(); onClose(); }} />
+          )}
           <Field label="Assigned staff" hint="Choose OPEN to leave the slot unassigned">
             <Select value={staffId} onChange={(e) => setStaffId(e.target.value)}>
               <option value="unassigned">OPEN — needs replacement</option>
@@ -655,6 +658,71 @@ function EditEntryModal({ entry, onClose, reload, staff, templates, dates }: {
         </div>
       )}
     </Modal>
+  );
+}
+
+// ── Day-swap suggestions for a leave slot ────────────────────────────────────
+// The system lists colleagues who can SWAP work days with the staff on leave:
+// the colleague works the leave day, the leaver works the colleague's day.
+// Every option already passes the hard rules; the owner picks one.
+function SwapSuggestions({ entry, branches, onApplied }: {
+  entry: RosterEntry; branches: Branch[]; onApplied: () => Promise<void>;
+}) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.swapOptions>> | null>(null);
+  const [error, setError] = useState("");
+  const [applying, setApplying] = useState<string | null>(null);
+  const toast = useToast();
+  const shopName = (id: string) => branches.find((b) => b.id === id)?.name ?? id;
+  const day = (d: string) => `${dayName(d)} ${d.slice(8)}/${d.slice(5, 7)}`;
+
+  const [loadedFor, setLoadedFor] = useState("");
+  if (loadedFor !== entry.id) {
+    setLoadedFor(entry.id);
+    setData(null);
+    setError("");
+    api.swapOptions(entry.id).then(setData).catch((e) => setError(friendlyError(e)));
+  }
+
+  const apply = async (partnerEntryId: string, name: string) => {
+    setApplying(partnerEntryId);
+    try {
+      await api.applyDaySwap(entry.id, partnerEntryId);
+      toast("success", `Day swap applied — ${name} covers ${day(entry.date)}`);
+      await onApplied();
+    } catch (e) {
+      toast("error", friendlyError(e));
+      api.swapOptions(entry.id).then(setData).catch(() => undefined); // refresh stale list
+    } finally { setApplying(null); }
+  };
+
+  return (
+    <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-2.5">
+      <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+        <ArrowLeftRight size={13} /> Suggested day swaps{data ? ` with ${data.leaverName}` : ""}
+      </p>
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      {!data && !error && <p className="text-xs text-slate-500">Finding staff who can swap…</p>}
+      {data && data.options.length === 0 && (
+        <p className="text-xs text-slate-500">No legal day swap this week — pick a replacement below instead.</p>
+      )}
+      {data && data.options.length > 0 && (
+        <ul className="space-y-1.5">
+          {data.options.map((o) => (
+            <li key={o.partnerEntryId} className="flex items-center justify-between gap-2 rounded-md border border-emerald-100 bg-white px-2 py-1.5 text-xs">
+              <span className="text-slate-700">
+                <strong className="text-navy-800">{o.staffName}</strong> works {day(entry.date)};{" "}
+                <strong className="text-navy-800">{data.leaverName}</strong> takes {o.staffName}'s {day(o.date)}
+                <span className="text-slate-400"> · {shopName(o.shopId)} {hhmm(o.start)}–{hhmm(o.end)}</span>
+              </span>
+              <Button variant="success" loading={applying === o.partnerEntryId} disabled={applying !== null}
+                onClick={() => void apply(o.partnerEntryId, o.staffName)}>
+                Swap
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
