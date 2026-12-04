@@ -250,7 +250,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     method,
     headers: {
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      // Never attach a (possibly stale) token to auth endpoints — a leftover
+      // token from a previous session must not interfere with logging in.
+      ...(token && !path.startsWith("/api/auth/") ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
