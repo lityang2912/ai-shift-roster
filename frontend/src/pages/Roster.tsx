@@ -100,9 +100,13 @@ export function RosterPage() {
   const [seed, setSeed] = useState<number | null>(null);
   const [showHours, setShowHours] = useState(false); // Yicheng's weekly-hours monitor
 
+  // Week selection: owner chooses which week to generate/view — this week,
+  // next week, or the week after (upcoming weeks are where off-day requests land).
+  const [weekOffset, setWeekOffset] = useState(0);
+  const selectedWeek = data ? addDaysIso(data.weekStart, weekOffset * 7) : "";
   const doGenerate = () => run(async () => {
     setBusy(true);
-    const r = await api.generate(seed ?? undefined);
+    const r = await api.generate(seed ?? undefined, weekOffset !== 0 ? selectedWeek : undefined);
     setUngiven(r.ungivenOffDays ?? []);
     await load();
   }, data?.entries.length ? "Roster regenerated (pinned shifts kept)" : "Roster generated").finally(() => setBusy(false));
@@ -190,6 +194,11 @@ export function RosterPage() {
         <Select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="w-36">
           <option value="all">All branches</option>
           {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </Select>
+        <Select value={String(weekOffset)} onChange={(e) => setWeekOffset(Number(e.target.value))} className="w-36" title="Choose which week to generate">
+          <option value="0">This week</option>
+          <option value="1">Next week</option>
+          <option value="2">In 2 weeks</option>
         </Select>
         {/* Seed control (Lityang's bench): same seed = same roster */}
         <Input

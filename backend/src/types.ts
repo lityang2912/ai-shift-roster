@@ -149,6 +149,7 @@ export interface Warning {
     | "REST_DAYS_VIOLATION"
     | "BREAK_VIOLATION"
     | "OFFDAY_CONFLICT"
+    | "OT_REQUIRES_DAY_SHIFT"
     | "UNAVAILABLE_CONFLICT"
     | "FIXED_OFF_DAY"
     | "NOT_ALLOWED_SHOP"

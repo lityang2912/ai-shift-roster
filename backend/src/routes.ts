@@ -124,6 +124,7 @@ function weekState(b: BusinessData, weekStart?: string | undefined): RosterState
   if (!weekStart || weekStart === b.roster.weekStart) return b.roster;
   throw new ApiError(409, `No draft roster exists for week ${weekStart}. Generate it first.`);
 }
+void weekState;
 
 function pushAudit(b: BusinessData, summary: string, ctx: ApiContext, detail: Record<string, unknown>) {
   b.audit.push({
@@ -533,7 +534,7 @@ export const routes: RouteDef[] = [
         );
         shop.minPeopleInShop = maxNeeded;
       }
-      const pinned = b.roster.entries.filter((e) => e.pinned);
+      const pinned = b.roster.entries.filter((e) => e.pinned && e.date >= weekStart && e.date < addDays(weekStart, 7));
       const result = generateRoster({
         weekStart,
         business: b.roster.business,
@@ -547,6 +548,7 @@ export const routes: RouteDef[] = [
       b.roster.entries = result.entries;
       b.roster.warnings = result.warnings;
       b.roster.seed = seed;
+      b.roster.weekStart = weekStart; // active draft week follows the generate
       return {
         weekStart: b.roster.weekStart,
         entries: b.roster.entries,
