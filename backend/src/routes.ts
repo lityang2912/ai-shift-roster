@@ -297,6 +297,23 @@ export const routes: RouteDef[] = [
       if (body.maxHoursPerWeek !== undefined) {
         staff.maxHoursPerWeek = body.maxHoursPerWeek === null ? undefined : Number(body.maxHoursPerWeek);
       }
+      if (body.availability !== undefined) {
+        // Unavailable windows: [{ weekday: 0-6, from, to }] (recurring weekly).
+        // Replaces the whole list — the UI edits rows then saves once.
+        if (!Array.isArray(body.availability)) throw new ApiError(422, "availability must be an array");
+        const windows: Staff["availability"] = [];
+        for (const w of body.availability) {
+          const weekday = Number(w.weekday);
+          const from = Number(w.from);
+          const to = Number(w.to);
+          if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw new ApiError(422, "availability weekday must be 0-6");
+          if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > 1440 || from >= to) {
+            throw new ApiError(422, "availability from/to must be minutes 0-1440 with from < to");
+          }
+          windows.push({ weekday: weekday as 0, from, to });
+        }
+        staff.availability = windows;
+      }
       if (body.active !== undefined) staff.active = Boolean(body.active);
       return { staff };
     },
