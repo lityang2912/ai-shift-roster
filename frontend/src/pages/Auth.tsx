@@ -63,16 +63,12 @@ export function OwnerLoginPage() {
 }
 
 export function StaffLoginPage() {
-  const { loginStaff, user } = useAuth();
+  const { loginStaff, logout, user } = useAuth();
   const navigate = useNavigate();
-  const [businessId, setBusinessId] = useState(localStorage.getItem("shiftcover_staff_biz") ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showBizId, setShowBizId] = useState(false);
-
-  if (user) return <Navigate to={user.role === "staff" ? "/portal" : "/dashboard"} replace />;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,20 +78,14 @@ export function StaffLoginPage() {
       return;
     }
     setBusy(true);
-    if (businessId.trim()) localStorage.setItem("shiftcover_staff_biz", businessId.trim());
+    // Logging in as staff replaces any existing session (e.g. the owner's) —
+    // the same browser can switch roles without being bounced to the owner app.
+    logout();
     try {
-      const r = await loginStaff(username.trim(), password, businessId.trim() || undefined);
-      void r;
-      // Refresh the cached business ID from the session so a stale value can't
-      // break the next login (dev-store resets change the ID).
-      const me = await api.me();
-      if (me.business?.id) localStorage.setItem("shiftcover_staff_biz", me.business.id);
+      await loginStaff(username.trim(), password);
       navigate("/portal");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Login failed";
-      setError(msg);
-      // 422 = same username in multiple businesses → surface the Business ID field
-      if (msg.includes("multiple businesses")) setShowBizId(true);
+      setError(err instanceof Error ? err.message : "Login failed");
     } finally {
       setBusy(false);
     }
@@ -104,13 +94,11 @@ export function StaffLoginPage() {
   return (
     <AuthShell title="Staff login" subtitle="View your published shifts and requests" footer={<span>Not staff? <Link className="font-medium text-navy-600 hover:underline" to="/login">Owner login</Link></span>}>
       <form onSubmit={submit} className="flex flex-col gap-3">
-        {showBizId ? (
-          <Field label="Business ID" hint="Required — your username exists in more than one business. Ask your manager for this ID (biz-…)">
-            <Input value={businessId} onChange={(e) => setBusinessId(e.target.value)} placeholder="biz-xxxx" autoFocus />
-          </Field>
-        ) : null}
-        <Field label="Username"><Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. jtan" autoComplete="username" /></Field>
+        <Field label="Username"><Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. ali" autoComplete="username" autoFocus /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></Field>
+        {user && (
+          <p className="text-[11px] text-slate-400">Logging in will replace the current {user.role} session in this browser.</p>
+        )}
         {error && <p className="text-xs font-medium text-red-600">{error}</p>}
         <Button type="submit" loading={busy}>Log in</Button>
       </form>
