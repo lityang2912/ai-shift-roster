@@ -308,7 +308,7 @@ export const api = {
 
   // roster
   draft: () => GET<DraftRoster>("/api/roster/draft"),
-  generate: (seed?: number, weekStart?: string) => POST<{ weekStart: string; entries: RosterEntry[]; warnings: Warning[]; pinnedCount: number; ungivenOffDays?: { requestId: string; staffId: string; date: string; reason: string }[] }>("/api/roster/generate", { ...(seed !== undefined ? { seed } : {}), ...(weekStart ? { weekStart } : {}) }),
+  generate: (seed?: number, weekStart?: string) => POST<{ weekStart: string; entries: RosterEntry[]; warnings: Warning[]; pinnedCount: number; restored?: boolean; ungivenOffDays?: { requestId: string; staffId: string; date: string; reason: string }[] }>("/api/roster/generate", { ...(seed !== undefined ? { seed } : {}), ...(weekStart ? { weekStart } : {}) }),
   addEntry: (b: { shiftTemplateId: string; date: string; staffId?: string; force?: boolean }) => POST<{ entry: RosterEntry; warnings: Warning[] }>("/api/roster/draft/entries", b),
   editEntry: (id: string, b: { staffId?: string; shiftTemplateId?: string; date?: string; pinned?: boolean }) => PATCH<{ entry: RosterEntry; warnings: Warning[] }>(`/api/roster/draft/entries/${id}`, b),
   removeEntry: (id: string) => DEL<{ removed: string; warnings: Warning[] }>(`/api/roster/draft/entries/${id}`),

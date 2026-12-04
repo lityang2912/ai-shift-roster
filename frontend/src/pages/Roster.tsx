@@ -100,8 +100,8 @@ export function RosterPage() {
   const [seed, setSeed] = useState<number | null>(null);
   const [showHours, setShowHours] = useState(false); // Yicheng's weekly-hours monitor
 
-  // Week selection: owner chooses which week to generate/view — this week,
-  // next week, or the week after (upcoming weeks are where off-day requests land).
+  // Week selection: the dropdown switches the VIEW immediately — a saved draft
+  // for that week is restored (no data loss); an unsaved week is generated fresh.
   const [weekOffset, setWeekOffset] = useState(0);
   const selectedWeek = data ? addDaysIso(data.weekStart, weekOffset * 7) : "";
   const doGenerate = () => run(async () => {
@@ -110,6 +110,27 @@ export function RosterPage() {
     setUngiven(r.ungivenOffDays ?? []);
     await load();
   }, data?.entries.length ? "Roster regenerated (pinned shifts kept)" : "Roster generated").finally(() => setBusy(false));
+
+  // Dropdown change = switch week now (restore saved draft or generate fresh),
+  // and reset the offset afterwards so the label tracks the active week.
+  const switchWeek = (offset: number) => {
+    setWeekOffset(offset);
+    if (!data) return;
+    const target = offset === 0
+      ? addDaysIso(data.weekStart, -7) // "This week" from a future week = go back
+      : addDaysIso(data.weekStart, offset * 7);
+    if (target === data.weekStart) return;
+    setBusy(true);
+    api.generate(undefined, target)
+      .then(async (r) => {
+        setUngiven(r.ungivenOffDays ?? []);
+        await load();
+        setWeekOffset(0); // the active week IS the new week now
+        toast("info", r.restored ? `Switched to week ${target} (restored saved draft)` : `Generated week ${target}`);
+      })
+      .catch((e) => toast("error", friendlyError(e)))
+      .finally(() => setBusy(false));
+  };
 
   const doPublish = async () => {
     setPublishing(true);
@@ -195,7 +216,7 @@ export function RosterPage() {
           <option value="all">All branches</option>
           {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </Select>
-        <Select value={String(weekOffset)} onChange={(e) => setWeekOffset(Number(e.target.value))} className="w-36" title="Choose which week to generate">
+        <Select value={String(weekOffset)} onChange={(e) => switchWeek(Number(e.target.value))} className="w-36" title="Switch week (restores that week's saved draft)">
           <option value="0">This week</option>
           <option value="1">Next week</option>
           <option value="2">In 2 weeks</option>
