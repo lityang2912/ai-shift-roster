@@ -235,6 +235,45 @@ export const routes: RouteDef[] = [
     },
   },
   {
+    // Owner account settings: change login username and/or password. Always
+    // re-checks the current password, and signs out every OTHER session of this
+    // account (e.g. anyone who logged in with the old demo password).
+    method: "PATCH", pattern: /^\/api\/auth\/account$/, roles: "owner", handler: (ctx, body) => {
+      const current = requireString(body, "currentPassword");
+      if (!verifyPassword(current, ctx.user.passwordHash)) throw new ApiError(401, "Current password is incorrect");
+      const wantsName = typeof body.username === "string" && body.username.trim() !== "" && body.username.trim() !== (ctx.user.username ?? "");
+      const wantsPassword = typeof body.newPassword === "string" && body.newPassword !== "";
+      if (!wantsName && !wantsPassword) throw new ApiError(422, "Nothing to change — enter a new username or a new password");
+
+      if (wantsName) {
+        const username = body.username.trim();
+        if (!/^[a-zA-Z0-9._-]{3,40}$/.test(username)) throw new ApiError(422, "Username must be 3-40 characters: letters, digits, dot, dash, underscore");
+        // Owners log in by username across all businesses, so keep it globally unique.
+        if (ctx.store.findByUsernameAcrossBusinesses(username).some((u) => u.id !== ctx.user.id)) {
+          throw new ApiError(409, "That username is already taken — choose another");
+        }
+      }
+      if (wantsPassword) {
+        const next = requirePassword(body, "newPassword");
+        if (next === current) throw new ApiError(422, "New password must differ from the current password");
+      }
+
+      if (wantsName) ctx.store.renameUsername(ctx.user, body.username.trim());
+      if (wantsPassword) {
+        ctx.store.updateUserPassword(ctx.user, body.newPassword);
+        delete ctx.user.passwordPlain; // never keep the owner's password in readable form
+      }
+      let signedOut = 0;
+      for (const [tok, s] of ctx.store.sessions) {
+        if (s.userId === ctx.user.id && tok !== ctx.session.token) { ctx.store.sessions.delete(tok); signedOut++; }
+      }
+      ctx.store.save();
+      const b = findBusiness(ctx.store, ctx.businessId);
+      pushAudit(b, `Owner account updated (${[wantsName && "username", wantsPassword && "password"].filter(Boolean).join(" + ")})`, ctx, { signedOutSessions: signedOut });
+      return { user: publicUser(ctx.user), signedOutSessions: signedOut };
+    },
+  },
+  {
     method: "GET", pattern: /^\/api\/auth\/me$/, roles: ["owner", "staff"], handler: (ctx) => {
       const b = findBusiness(ctx.store, ctx.businessId);
       return { user: publicUser(ctx.user), business: { id: b.id, name: b.name, weekStart: b.roster.weekStart } };

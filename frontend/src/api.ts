@@ -314,6 +314,9 @@ export const api = {
       : POST<AuthResponse>("/api/auth/login", { username: email, password }),
   loginStaff: (username: string, password: string, businessId?: string) => POST<AuthResponse>("/api/auth/login", { username, password, ...(businessId ? { businessId } : {}) }),
   me: () => GET<{ user: UserInfo; business: { id: string; name: string; weekStart: string } }>("/api/auth/me"),
+  /** Owner: change login username and/or password (signs out other sessions). */
+  updateAccount: (b: { currentPassword: string; username?: string; newPassword?: string }) =>
+    PATCH<{ user: UserInfo; signedOutSessions: number }>("/api/auth/account", b),
   changePassword: (currentPassword: string, newPassword: string) => POST<{ ok: boolean }>("/api/auth/change-password", { currentPassword, newPassword }),
 
   // staff
