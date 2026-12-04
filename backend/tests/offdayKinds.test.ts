@@ -143,4 +143,43 @@ describe("request off day vs apply leave", () => {
     const r = await api("POST", "/api/offdays", { token: staffTok, body: { kind: "leave", date: myShiftDates[1] } });
     expect(r.status).toBe(200);
   });
+
+  it("approving leave does NOT reshuffle the week: only the leaver's slot (+ one swap partner) changes, and the roster shows who covers", async () => {
+    if (myShiftDates.length < 2) return;
+    const date = myShiftDates[1]!;
+    const pending = (await api("GET", "/api/offdays", { token: ownerTok })).body.requests
+      .find((r: any) => r.staffId === staffId && r.date === date && r.kind === "leave" && r.status === "requested");
+    expect(pending, "leave for myShiftDates[1] should be pending").toBeTruthy();
+
+    const before = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.entries as any[];
+    const vacatedIds = new Set(before.filter((e) => e.staffId === staffId && e.date === date).map((e) => e.id));
+
+    const approve = await api("POST", `/api/offdays/${pending.id}/allocate`, { token: ownerTok, body: {} });
+    expect(approve.status).toBe(200);
+    expect(approve.body.allocated).toBe(true);
+
+    const after = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.entries as any[];
+    // Same entries (no regeneration): ids are stable.
+    expect(after.map((e) => e.id).sort()).toEqual(before.map((e) => e.id).sort());
+    // Leaver is off that date.
+    expect(after.some((e) => e.staffId === staffId && e.date === date)).toBe(false);
+    // Only the vacated slot(s) and at most one day-swap partner entry moved.
+    const byId = new Map(before.map((e) => [e.id, e]));
+    const moved = after.filter((e) => byId.get(e.id)!.staffId !== e.staffId);
+    const movedOther = moved.filter((e) => !vacatedIds.has(e.id));
+    expect(movedOther.length).toBeLessThanOrEqual(1);
+    if (movedOther.length === 1) expect(movedOther[0].staffId).toBe(staffId); // leaver took the partner's day
+    // ≥3 days ahead → cover arranged, and the chip says who is on leave and who covers.
+    for (const slot of after.filter((e) => vacatedIds.has(e.id))) {
+      expect(slot.leaveByStaffId).toBe(staffId);
+      expect(slot.staffId).not.toBe("unassigned");
+      expect(slot.status).toBe("replacement");
+      expect(slot.changeNote).toMatch(/on leave .*→ .+ covers/);
+    }
+    // The covered roster still passes every hard rule.
+    const hard = new Set(["DOUBLE_BOOKED", "NOT_ALLOWED_SHOP", "FIXED_OFF_DAY", "OFFDAY_CONFLICT", "UNAVAILABLE_CONFLICT", "REST_GAP_VIOLATION"]);
+    const touched = new Set(moved.map((e) => e.staffId));
+    const draftWarnings = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.warnings ?? [];
+    expect(draftWarnings.filter((w: any) => hard.has(w.code) && touched.has(w.staffId))).toEqual([]);
+  });
 });
