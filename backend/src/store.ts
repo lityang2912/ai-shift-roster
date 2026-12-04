@@ -112,6 +112,9 @@ export interface BusinessData {
   settings: BusinessRules;
   /** Shared draft roster state: Lityang's engine data + Yicheng's chat operate here. */
   roster: RosterState;
+  /** Draft snapshots for OTHER weeks (weekStart → entries/warnings), so the
+   * owner can switch weeks without losing each week's plan. */
+  weekDrafts: Record<string, { entries: RosterEntry[]; warnings: unknown[]; seed: number }>;
   published: PublishedRoster[]; // newest last
   replacements: ReplacementRequest[];
   attendance: AttendanceRecord[];
@@ -314,6 +317,7 @@ export class InMemoryStore {
       attendance: [],
       notifications: [],
       audit: [],
+      weekDrafts: {},
     };
     this.businesses.set(business.id, business);
     this.save();

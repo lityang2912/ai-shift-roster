@@ -562,6 +562,32 @@ export const routes: RouteDef[] = [
         pinnedEntries: pinned,
         seed,
       });
+      // Per-week drafts: stash the CURRENT week's draft before switching, and
+      // restore the target week's saved draft if one exists (owner can flip
+      // between weeks without regenerating each time).
+      if (weekStart !== b.roster.weekStart) {
+        if (!b.weekDrafts) b.weekDrafts = {};
+        b.weekDrafts[b.roster.weekStart] = {
+          entries: b.roster.entries,
+          warnings: b.roster.warnings,
+          seed: b.roster.seed,
+        };
+        const saved = b.weekDrafts[weekStart];
+        if (saved) {
+          b.roster.entries = saved.entries;
+          b.roster.warnings = saved.warnings as typeof b.roster.warnings;
+          b.roster.seed = saved.seed;
+          b.roster.weekStart = weekStart;
+          return {
+            weekStart: b.roster.weekStart,
+            entries: b.roster.entries,
+            warnings: b.roster.warnings,
+            ungivenOffDays: result.ungivenOffDays,
+            pinnedCount: 0,
+            restored: true,
+          };
+        }
+      }
       b.roster.entries = result.entries;
       b.roster.warnings = result.warnings;
       b.roster.seed = seed;
