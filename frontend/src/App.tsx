@@ -20,7 +20,11 @@ function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) return <Loading label="Checking session…" />;
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!user) {
+    // Staff pages bounce to the staff login; owner pages to the owner login.
+    const staffPage = location.pathname.startsWith("/portal");
+    return <Navigate to={staffPage ? "/staff-login" : "/login"} replace state={{ from: location.pathname }} />;
+  }
   if (user.mustChangePassword) return <Navigate to="/change-password" replace />;
   return <>{children}</>;
 }

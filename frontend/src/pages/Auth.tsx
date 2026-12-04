@@ -1,7 +1,7 @@
 // Authentication pages: owner login, owner registration, staff login
 // (business id + username), and the temp-password change flow.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { CalendarDays } from "lucide-react";
 import { useAuth } from "../auth";
@@ -63,8 +63,13 @@ export function OwnerLoginPage() {
 }
 
 export function StaffLoginPage() {
-  const { loginStaff } = useAuth();
+  const { loginStaff, user } = useAuth();
   const navigate = useNavigate();
+  // If a staff session exists (e.g. login committed right after navigate),
+  // move on to the portal automatically.
+  useEffect(() => {
+    if (user?.role === "staff") navigate("/portal", { replace: true });
+  }, [user, navigate]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
