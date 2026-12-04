@@ -567,15 +567,18 @@ export const routes: RouteDef[] = [
       // between weeks without regenerating each time).
       if (weekStart !== b.roster.weekStart) {
         if (!b.weekDrafts) b.weekDrafts = {};
+        // Deep-copy on stash AND restore: the live roster is mutated in place
+        // by edits/swaps, so sharing array/object references between the live
+        // week and a stashed week lets one week's changes leak into the other.
         b.weekDrafts[b.roster.weekStart] = {
-          entries: b.roster.entries,
-          warnings: b.roster.warnings,
+          entries: structuredClone(b.roster.entries),
+          warnings: structuredClone(b.roster.warnings),
           seed: b.roster.seed,
         };
         const saved = b.weekDrafts[weekStart];
         if (saved) {
-          b.roster.entries = saved.entries;
-          b.roster.warnings = saved.warnings as typeof b.roster.warnings;
+          b.roster.entries = structuredClone(saved.entries);
+          b.roster.warnings = structuredClone(saved.warnings) as typeof b.roster.warnings;
           b.roster.seed = saved.seed;
           b.roster.weekStart = weekStart;
           return {
