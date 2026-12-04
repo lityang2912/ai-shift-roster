@@ -1088,13 +1088,22 @@ export const routes: RouteDef[] = [
       const req = b.roster.offDayRequests.find((r) => r.id === ids[0]);
       if (!req) throw new ApiError(404, "Off-day request not found");
       const status = body.status;
-      if (!["requested", "given", "not_given", "cancelled"].includes(status)) {
+      const hasStatus = status !== undefined;
+      if (hasStatus && !["requested", "given", "not_given", "cancelled"].includes(status)) {
         throw new ApiError(422, "status must be requested | given | not_given | cancelled");
       }
-      req.status = status;
-      if (status === "given") applyGivenOffDay(b, req);
-      if (status === "not_given" && body.notGivenReason) req.notGivenReason = String(body.notGivenReason);
-      if (body.cover !== undefined) req.cover = String(body.cover);
+      if (hasStatus) req.status = status;
+      if (hasStatus && status === "given") applyGivenOffDay(b, req);
+      if (hasStatus && status === "not_given" && body.notGivenReason) req.notGivenReason = String(body.notGivenReason);
+      if (body.cover !== undefined) {
+        req.cover = String(body.cover);
+        // Stamp the cover on any OPEN slot left by this leave (the roster shows it).
+        for (const e of b.roster.entries) {
+          if (e.leaveByStaffId === req.staffId && e.date === req.date) {
+            e.changeNote = `🔄 ${requireStaffRecord(b, req.staffId).name} on leave (${req.reason ?? "unspecified"}) → ${req.cover} covers`;
+          }
+        }
+      }
       b.roster.warnings = rescanWarnings(b.roster);
       const staffName = requireStaffRecord(b, req.staffId).name;
       const type = status === "given" ? "leave_approved" : status === "not_given" ? "leave_denied" : "info";
