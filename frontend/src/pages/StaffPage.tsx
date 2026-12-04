@@ -2,10 +2,10 @@
 // credentials, availability and branch permissions. Uses existing staff APIs.
 
 import { useCallback, useState } from "react";
-import { KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
-import { api, friendlyError, type Branch, type Staff } from "../api";
+import { ClipboardList, KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
+import { api, friendlyError, type Branch, type OffDayRequest, type Staff } from "../api";
 import {
-  Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, hhmm, Input,
+  Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field, hhmm, Input,
   Loading, Modal, Select, useAction, useEffectOnce, useToast,
 } from "../ui";
 
@@ -19,6 +19,29 @@ export function StaffPage() {
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [edit, setEdit] = useState<Staff | null>(null);
+  const [offdays, setOffdays] = useState<OffDayRequest[]>([]);
+  const [leaveDetail, setLeaveDetail] = useState<Staff | null>(null); // staff whose leave records are shown
+  const [replaceFor, setReplaceFor] = useState<OffDayRequest | null>(null); // pending approval → pick replacement
+  const [replaceBusy, setReplaceBusy] = useState(false);
+  const toast = useToast();
+
+  // Approve: the engine allocates the leave (regenerates the day's cover),
+  // and the owner's replacement choice is recorded on the request.
+  const doApprove = async (r: OffDayRequest, coverName: string) => {
+    setReplaceBusy(true);
+    try {
+      const res = await api.allocateOffday(r.id);
+      // The engine records the chosen cover as the leave's covering note.
+      await api.patchOffday(r.id, { cover: coverName });
+      await load();
+      setReplaceFor(null); setLeaveDetail(null);
+      toast("success", res.allocated
+        ? `Leave approved — ${coverName} covers ${r.date}. The roster now shows both.`
+        : `Engine could not fully honour ${r.date} (see roster warnings)`);
+    } catch (e) {
+      toast("error", friendlyError(e));
+    } finally { setReplaceBusy(false); }
+  };
   const [addOpen, setAddOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<Staff | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,9 +52,10 @@ export function StaffPage() {
   const load = useCallback(async () => {
     setError("");
     try {
-      const [s, b] = await Promise.all([api.staff(), api.branches()]);
+      const [s, b, od] = await Promise.all([api.staff(), api.branches(), api.offdays().catch(() => ({ requests: [] as OffDayRequest[] }))]);
       setStaff(s.staff);
       setBranches(b.branches);
+      setOffdays(od.requests);
     } catch (e) { setError(e instanceof Error ? e.message : "Failed to load staff"); } finally { setLoading(false); }
   }, []);
   useEffectOnce(() => { void load(); });
@@ -118,6 +142,9 @@ export function StaffPage() {
                   )}
                 </dl>
                 <div className="flex flex-wrap gap-1.5">
+                  <Button variant="secondary" onClick={() => setLeaveDetail(s)}>
+                    <ClipboardList size={13} /> Leave {(() => { const n = offdays.filter((r) => r.staffId === s.id).length; return n > 0 ? `(${n})` : ""; })()}
+                  </Button>
                   <Button variant="secondary" onClick={() => setEdit(s)}>Edit</Button>
                   <Button variant={s.active ? "danger" : "success"} onClick={() => toggleActive(s)}>
                     {s.active ? <><UserMinus size={13} /> Deactivate</> : <><UserPlus size={13} /> Activate</>}
@@ -129,6 +156,69 @@ export function StaffPage() {
           ))}
         </div>
       )}
+
+      {/* Leave records per staff — approve here, choosing the replacement
+          (another staff member, or the owner covers personally). */}
+      <Modal open={leaveDetail !== null} title={leaveDetail ? `${leaveDetail.name} — leave records` : ""} onClose={() => { setLeaveDetail(null); setReplaceFor(null); }} wide>
+        {leaveDetail && (() => {
+          const records = offdays.filter((r) => r.staffId === leaveDetail.id);
+          if (records.length === 0) return <EmptyState title="No leave records" hint="This staff member has not applied for any off days or leave." />;
+          return (
+            <div className="space-y-2">
+              {records.map((r) => (
+                <div key={r.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-medium text-navy-800">{dayName(r.date)} {r.date.slice(5)}</span>
+                      {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
+                      {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
+                      {(r.attachments?.length ?? 0) > 0 && <span className="ml-2 text-[11px] text-sky-700">📎 {r.attachments!.length} file(s)</span>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {r.status === "requested" ? (
+                        <Button variant="success" onClick={() => setReplaceFor(r)}>Approve → choose replacement</Button>
+                      ) : (
+                        <Badge tone={r.status === "given" ? "green" : r.status === "not_given" ? "red" : "grey"}>{r.status}</Badge>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* Replacement picker: another staff member OR the owner covers personally */}
+      <Modal open={replaceFor !== null} title={replaceFor ? `Who covers ${replaceFor.date}?` : ""} onClose={() => setReplaceFor(null)}>
+        {replaceFor && (
+          <div className="space-y-2 text-sm">
+            <p className="text-xs text-slate-500">
+              {staff.find((x) => x.id === replaceFor.staffId)?.name} is on leave {replaceFor.date}
+              {replaceFor.reason ? ` (${replaceFor.reason})` : ""}. Pick who takes over the shifts that day —
+              or cover them yourself.
+            </p>
+            <div className="max-h-64 space-y-1 overflow-y-auto">
+              {staff.filter((x) => x.active && x.id !== replaceFor.staffId).map((x) => (
+                <button key={x.id}
+                  onClick={() => doApprove(replaceFor, x.name)}
+                  disabled={replaceBusy}
+                  className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-left hover:border-navy-400 hover:bg-navy-50 disabled:opacity-50">
+                  <span className="font-medium text-navy-800">{x.name}</span>
+                  <span className="text-[11px] text-slate-400">staff</span>
+                </button>
+              ))}
+              <button
+                onClick={() => doApprove(replaceFor, "Owner (you)")}
+                disabled={replaceBusy}
+                className="flex w-full items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left hover:border-amber-400 disabled:opacity-50">
+                <span className="font-medium text-amber-900">👑 Owner covers (you)</span>
+                <span className="text-[11px] text-amber-700">personal</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <StaffFormModal open={addOpen} staff={null} branches={branches} onClose={() => setAddOpen(false)} reload={load} onCredentials={setCredentials} />
       <StaffFormModal open={edit !== null} staff={edit} branches={branches} onClose={() => setEdit(null)} reload={load} onCredentials={setCredentials} />

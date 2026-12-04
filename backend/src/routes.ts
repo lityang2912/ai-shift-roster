@@ -1094,6 +1094,7 @@ export const routes: RouteDef[] = [
       req.status = status;
       if (status === "given") applyGivenOffDay(b, req);
       if (status === "not_given" && body.notGivenReason) req.notGivenReason = String(body.notGivenReason);
+      if (body.cover !== undefined) req.cover = String(body.cover);
       b.roster.warnings = rescanWarnings(b.roster);
       const staffName = requireStaffRecord(b, req.staffId).name;
       const type = status === "given" ? "leave_approved" : status === "not_given" ? "leave_denied" : "info";
@@ -1139,11 +1140,13 @@ type RosterEntryLike = import("./types").RosterEntry;
  */
 function applyGivenOffDay(b: BusinessData, req: OffDayRequest): void {
   const staffName = requireStaffRecord(b, req.staffId).name;
+  // Owner's approved cover choice (staff name or "Owner") appears on the roster.
+  const coverNote = req.cover ? ` → ${req.cover} covers` : "";
   for (const e of b.roster.entries) {
     if (e.staffId === req.staffId && e.date === req.date) {
       e.staffId = "unassigned";
-      // Owner-facing: the slot records WHO took leave and WHY it is open.
-      e.changeNote = `🔄 Open — ${staffName} on leave (${req.reason ?? "unspecified"})`;
+      // Owner-facing: WHO took leave, WHY, and WHO covers.
+      e.changeNote = `🔄 ${staffName} on leave (${req.reason ?? "unspecified"})${coverNote}`;
       e.leaveByStaffId = req.staffId;
     }
   }
@@ -1151,7 +1154,7 @@ function applyGivenOffDay(b: BusinessData, req: OffDayRequest): void {
   if (latest && latest.weekStart === req.weekStart) {
     latest.entries = latest.entries.map((e) =>
       e.staffId === req.staffId && e.date === req.date
-        ? { ...e, staffId: "unassigned", changeNote: `🔄 Open — ${staffName} on leave (${req.reason ?? "unspecified"})`, leaveByStaffId: req.staffId }
+        ? { ...e, staffId: "unassigned", changeNote: `🔄 ${staffName} on leave (${req.reason ?? "unspecified"})${coverNote}`, leaveByStaffId: req.staffId }
         : e,
     );
   }

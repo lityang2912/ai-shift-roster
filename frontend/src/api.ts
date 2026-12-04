@@ -319,6 +319,7 @@ export const api = {
   // off-days
   offdays: () => GET<{ requests: OffDayRequest[] }>("/api/offdays"),
   allocateOffday: (id: string) => POST<{ allocated: boolean; request: OffDayRequest; warnings: Warning[] }>(`/api/offdays/${id}/allocate`),
+  patchOffday: (id: string, b: { cover?: string; status?: string }) => PATCH<{ request: OffDayRequest }>(`/api/offdays/${id}`, b),
   // Staff: request an off day (F9, optional reason category) then attach proof files.
   requestOffday: (date: string, opts: { note?: string; reason?: LeaveReason } = {}) =>
     POST<{ request: OffDayRequest }>("/api/offdays", { date, note: opts.note, reason: opts.reason }),

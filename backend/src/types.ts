@@ -115,6 +115,8 @@ export interface OffDayRequest {
   alternativeDate?: string | null;
   /** F9: MC/letter files. Private: only the owner can fetch them. */
   attachments?: LeaveAttachment[];
+  /** Owner's approved cover choice: who takes over that day (staff name or "Owner"). */
+  cover?: string;
 }
 
 export type EntryStatus = "normal" | "on_leave" | "replacement";
