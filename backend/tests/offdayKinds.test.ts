@@ -245,3 +245,46 @@ describe("request off day vs apply leave", () => {
     expect((await api("POST", `/api/roster/draft/entries/${slot.id}/day-swap`, { token: ownerTok, body: { partnerEntryId: pick.partnerEntryId } })).status).toBe(409);
   });
 });
+
+describe("a published week is never re-planned (only swaps / replacements)", () => {
+  const week = addDays(futureMonday, 21);
+
+  it("Regenerate is refused once the week is published; the draft says published", async () => {
+    expect((await api("POST", "/api/roster/generate", { token: ownerTok, body: { weekStart: week, seed: SEED } })).status).toBe(200);
+    let draft = (await api("GET", "/api/roster/draft", { token: ownerTok })).body;
+    expect(draft.weekStart).toBe(week);
+    expect(draft.published).toBe(false);
+    expect((await api("POST", "/api/roster/generate", { token: ownerTok, body: {} })).status).toBe(200); // still allowed
+
+    expect((await api("POST", "/api/roster/publish", { token: ownerTok, body: {} })).status).toBe(200);
+    draft = (await api("GET", "/api/roster/draft", { token: ownerTok })).body;
+    expect(draft.published).toBe(true);
+    const before = draft.entries.map((e: any) => `${e.id}:${e.staffId}`).sort();
+
+    const regen = await api("POST", "/api/roster/generate", { token: ownerTok, body: {} });
+    expect(regen.status).toBe(409);
+    expect(regen.body.error).toMatch(/published/i);
+    const after = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.entries.map((e: any) => `${e.id}:${e.staffId}`).sort();
+    expect(after).toEqual(before);
+  });
+
+  it("an off day approved in a published week opens only that shift — no re-plan", async () => {
+    const draft = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.entries as any[];
+    const mine = draft.find((e) => e.staffId === staffId && e.date > today);
+    if (!mine) return; // test staff got no shift this week
+    const req = await api("POST", "/api/offdays", { token: staffTok, body: { kind: "offday", date: mine.date } });
+    expect(req.status).toBe(200);
+    const alloc = await api("POST", `/api/offdays/${req.body.request.id}/allocate`, { token: ownerTok, body: {} });
+    expect(alloc.status).toBe(200);
+    expect(alloc.body.allocated).toBe(true);
+
+    const after = (await api("GET", "/api/roster/draft", { token: ownerTok })).body.entries as any[];
+    expect(after.map((e) => e.id).sort()).toEqual(draft.map((e) => e.id).sort()); // same entries, not regenerated
+    expect(after.some((e) => e.staffId === staffId && e.date === mine.date)).toBe(false);
+    const byId = new Map(draft.map((e) => [e.id, e]));
+    const moved = after.filter((e) => byId.get(e.id).staffId !== e.staffId);
+    expect(moved.length).toBeLessThanOrEqual(3); // the opened slot(s) + at most one swap partner
+    const slot = after.find((e) => e.id === mine.id);
+    expect(slot.leaveByStaffId).toBe(staffId);
+  });
+});

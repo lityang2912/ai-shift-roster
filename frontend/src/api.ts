@@ -101,6 +101,17 @@ export interface OffDayRequest {
   attachments?: LeaveAttachment[];
 }
 
+/** Staff shift swap: colleague accepts, then the owner approves. */
+export type SwapStatus = "pending_peer" | "pending_owner" | "approved" | "declined" | "rejected" | "cancelled";
+export interface SwapShift { date: string; shopId: string; start: number; end: number }
+export interface SwapRequest {
+  id: string; weekStart: string;
+  fromStaffId: string; fromEntryId: string; fromDate: string; fromName: string; fromShift: SwapShift | null;
+  toStaffId: string; toEntryId: string; toDate: string; toName: string; toShift: SwapShift | null;
+  note?: string; status: SwapStatus; createdAt: string; decisionNote?: string;
+}
+export interface SwapTarget extends SwapShift { id: string; staffId: string; staffName: string }
+
 export interface ReplacementRequest {
   id: string;
   entryId: string;
@@ -198,6 +209,8 @@ export interface DashboardData {
 
 export interface DraftRoster {
   weekStart: string;
+  /** True once this week was published: no Regenerate, only swaps/replacements. */
+  published?: boolean;
   entries: RosterEntry[];
   warnings: Warning[];
   staff: Staff[];
@@ -420,6 +433,15 @@ export const api = {
   portalAttendance: () => GET<{ records: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[] }>("/api/staff-portal/attendance"),
   clockIn: () => POST<{ record: { id: string; date: string; status: string; checkIn: string }; shiftStart: string | null }>("/api/staff-portal/attendance/clock-in"),
   clockOut: () => POST<{ record: { id: string; date: string; status: string; checkOut: string } }>("/api/staff-portal/attendance/clock-out"),
+  // staff shift swaps
+  swapTargets: () => GET<{ weekStart: string | null; targets: SwapTarget[] }>("/api/staff-portal/swap-targets"),
+  portalSwaps: () => GET<{ swaps: SwapRequest[] }>("/api/staff-portal/swaps"),
+  requestSwap: (myEntryId: string, theirEntryId: string, note?: string) =>
+    POST<{ swap: SwapRequest }>("/api/staff-portal/swaps", { myEntryId, theirEntryId, note }),
+  respondSwap: (id: string, action: "accept" | "decline" | "cancel") => PATCH<{ swap: SwapRequest }>(`/api/staff-portal/swaps/${id}`, { action }),
+  ownerSwaps: () => GET<{ swaps: SwapRequest[] }>("/api/swaps"),
+  decideSwap: (id: string, action: "approve" | "reject", force?: boolean) =>
+    POST<{ swap: SwapRequest }>(`/api/swaps/${id}/decide`, { action, force }),
   portalOffdays: () => GET<{ requests: OffDayRequest[] }>("/api/staff-portal/offdays"),
 };
 

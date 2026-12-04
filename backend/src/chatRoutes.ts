@@ -13,7 +13,7 @@ import { whatsappRoster } from "./chat/whatsapp";
 import { loadIlmuConfig } from "./chat/ilmu";
 import type { ChatProposal, ChatResponse } from "./chat/types";
 import { ApiError, type ApiContext } from "./api";
-import type { BusinessData } from "./store";
+import { isWeekPublished, type BusinessData } from "./store";
 
 const proposals = new Map<string, ChatProposal>();
 
@@ -41,6 +41,10 @@ export const chatRoutes = [
       const proposal = proposals.get(String(body?.proposalId ?? ""));
       if (!proposal) throw new ApiError(404, "Unknown proposalId");
       if (proposal.status !== "pending") throw new ApiError(409, `Proposal is ${proposal.status}`);
+      // A published week is never re-planned: only swaps and replacements.
+      if (proposal.actions.some((a) => a.type === "generate_roster") && isWeekPublished(b, b.roster.weekStart)) {
+        throw new ApiError(409, "This week is already published, so it can't be regenerated. Ask me to swap staff or find a replacement instead.");
+      }
       if (body?.selectedStaffId) {
         try {
           assignStaffToProposal(b.roster, proposal, String(body.selectedStaffId));

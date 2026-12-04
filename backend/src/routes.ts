@@ -21,10 +21,12 @@ import path from "node:path";
 import {
   cloneRosterState,
   hashPassword,
+  isWeekPublished,
   verifyPassword,
   type AttendanceStatus,
   type BusinessData,
   type ReplacementRequest,
+  type SwapRequest,
   type User,
 } from "./store";
 import {
@@ -596,6 +598,10 @@ export const routes: RouteDef[] = [
     method: "POST", pattern: /^\/api\/roster\/generate$/, roles: "owner", handler: (ctx, body) => {
       const b = findBusiness(ctx.store, ctx.businessId);
       const weekStart = body?.weekStart ? requireMonday(body, "weekStart") : b.roster.weekStart;
+      // A published week is never re-planned: only swaps and replacements.
+      if (weekStart === b.roster.weekStart && isWeekPublished(b, weekStart)) {
+        throw new ApiError(409, "This week is already published, so it can't be regenerated. Swap staff or assign a replacement instead.");
+      }
       // Every Regenerate rearranges the schedule: without an explicit seed, bump
       // the stored seed by 1 — same rules, fresh arrangement each press.
       const seed = body?.seed !== undefined
@@ -649,6 +655,22 @@ export const routes: RouteDef[] = [
             restored: true,
           };
         }
+        // No saved draft but the week is published: open the published roster
+        // as the draft (never re-plan a published week).
+        const published = [...b.published].reverse().find((p) => p.weekStart === weekStart);
+        if (published) {
+          b.roster.entries = structuredClone(published.entries);
+          b.roster.weekStart = weekStart;
+          b.roster.warnings = rescanWarnings(b.roster);
+          return {
+            weekStart: b.roster.weekStart,
+            entries: b.roster.entries,
+            warnings: b.roster.warnings,
+            ungivenOffDays: [],
+            pinnedCount: 0,
+            restored: true,
+          };
+        }
       }
       b.roster.entries = result.entries;
       b.roster.warnings = result.warnings;
@@ -668,6 +690,8 @@ export const routes: RouteDef[] = [
       const b = findBusiness(ctx.store, ctx.businessId);
       return {
         weekStart: b.roster.weekStart,
+        /** Published weeks can't be regenerated — only swaps/replacements. */
+        published: isWeekPublished(b, b.roster.weekStart),
         entries: b.roster.entries,
         warnings: b.roster.warnings,
         staff: b.roster.staff.filter((s) => !s.removedAt).map(publicStaff),
@@ -977,9 +1001,11 @@ export const routes: RouteDef[] = [
         // arranged for exactly those slots (day swap / auto-assign / owner pick),
         // so the roster shows "X on leave → Y covers".
         // OFF-DAY requests still go through the engine, which re-plans the
-        // unpinned week around them and may refuse with an alternative date.
-        const isLeave = req.kind === "leave";
-        if (!isLeave) {
+        // unpinned week around them and may refuse with an alternative date —
+        // but only while the week is unpublished. Once published, an off day
+        // is handled like leave: open that staff's shift and arrange cover.
+        const keepRoster = req.kind === "leave" || isWeekPublished(b, b.roster.weekStart);
+        if (!keepRoster) {
           const result = generateRoster({
             weekStart: b.roster.weekStart,
             business: b.roster.business,
@@ -1902,4 +1928,211 @@ export const replacementRoutes: RouteDef[] = [
   },
 ];
 
-export const allRoutes: RouteDef[] = [...routes, ...replacementRoutes];
+// ══ staff shift swaps ═══════════════════════════════════════════════════════
+// A staff member asks a colleague to trade shifts (from the latest published
+// week). The colleague accepts or declines; the owner then approves (the two
+// shifts trade people, hard-rule checked) or rejects. Approval patches the
+// week's draft AND its published copy, so both sides see it without a
+// re-publish — and never re-runs the engine.
+
+function swapList(b: BusinessData): SwapRequest[] {
+  if (!b.swapRequests) b.swapRequests = [];
+  return b.swapRequests;
+}
+
+/** Hard-rule codes broken if entryA and entryB trade people (against the rest of `entries`). */
+function swapViolations(b: BusinessData, entries: RosterEntryLike[], entryA: RosterEntryLike, entryB: RosterEntryLike): string[] {
+  const rest = entries.filter((e) => e.id !== entryA.id && e.id !== entryB.id);
+  const ruleCtx = buildContext(b.roster.business, b.roster.shops, b.roster.staff, b.roster.offDayRequests);
+  const fit = (staffId: string, e: RosterEntryLike) => staffId === "unassigned" ? [] :
+    checkAssignment(ruleCtx, rest, staffId, e.date, e.shopId, { start: e.start, end: e.end, breakStart: e.breakStart, breakEnd: e.breakEnd });
+  return [...new Set([...fit(entryB.staffId, entryA), ...fit(entryA.staffId, entryB)])];
+}
+
+function staffUserId(ctx: ApiContext, b: BusinessData, staffId: string): string | null {
+  for (const u of ctx.store.users.values()) if (u.businessId === b.id && u.staffId === staffId) return u.id;
+  return null;
+}
+
+function notifyStaff(ctx: ApiContext, b: BusinessData, staffId: string, type: "swap_requested" | "swap_update", message: string): void {
+  ctx.store.notify(b, { userId: staffUserId(ctx, b, staffId), staffId, type, message });
+}
+
+function notifyOwners(ctx: ApiContext, b: BusinessData, message: string): void {
+  for (const u of ctx.store.users.values()) {
+    if (u.businessId === b.id && u.role === "owner") ctx.store.notify(b, { userId: u.id, type: "swap_update", message });
+  }
+}
+
+const swapStaffName = (b: BusinessData, id: string) => b.roster.staff.find((s) => s.id === id)?.name ?? id;
+
+/** A swap request with names + both shifts (from the published copy) for display. */
+function describeSwap(b: BusinessData, r: SwapRequest) {
+  const pub = [...b.published].reverse().find((p) => p.weekStart === r.weekStart);
+  const shift = (id: string) => {
+    const e = pub?.entries.find((x) => x.id === id);
+    return e ? { date: e.date, shopId: e.shopId, start: e.start, end: e.end } : null;
+  };
+  return {
+    ...r,
+    fromName: swapStaffName(b, r.fromStaffId), toName: swapStaffName(b, r.toStaffId),
+    fromShift: shift(r.fromEntryId), toShift: shift(r.toEntryId),
+  };
+}
+
+const isPendingSwap = (r: SwapRequest) => r.status === "pending_peer" || r.status === "pending_owner";
+
+export const swapRoutes: RouteDef[] = [
+  {
+    // Colleagues' upcoming shifts in the latest published week that I could trade for.
+    method: "GET", pattern: /^\/api\/staff-portal\/swap-targets$/, roles: "staff", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const latest = b.published[b.published.length - 1];
+      if (!latest) return { weekStart: null, targets: [] };
+      const today = isoDate(new Date());
+      const targets = latest.entries
+        .filter((e) => e.date > today && e.staffId !== staffId && e.staffId !== "unassigned" && !e.pinned)
+        .sort((a, c) => a.date.localeCompare(c.date) || a.start - c.start)
+        .map((e) => ({ id: e.id, date: e.date, shopId: e.shopId, start: e.start, end: e.end, staffId: e.staffId, staffName: swapStaffName(b, e.staffId) }));
+      return { weekStart: latest.weekStart, targets };
+    },
+  },
+  {
+    method: "GET", pattern: /^\/api\/staff-portal\/swaps$/, roles: "staff", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const mine = swapList(b).filter((r) => r.fromStaffId === staffId || r.toStaffId === staffId);
+      return { swaps: mine.map((r) => describeSwap(b, r)).reverse() };
+    },
+  },
+  {
+    method: "POST", pattern: /^\/api\/staff-portal\/swaps$/, roles: "staff", handler: (ctx, body) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const latest = b.published[b.published.length - 1];
+      if (!latest) throw new ApiError(409, "No published roster yet — nothing to swap");
+      const mine = latest.entries.find((e) => e.id === requireString(body, "myEntryId"));
+      const theirs = latest.entries.find((e) => e.id === requireString(body, "theirEntryId"));
+      if (!mine || !theirs) throw new ApiError(404, "Shift not found in the published roster");
+      if (mine.staffId !== staffId) throw new ApiError(403, "You can only offer your own shift");
+      if (theirs.staffId === staffId || theirs.staffId === "unassigned") throw new ApiError(422, "Pick a colleague's shift to swap with");
+      const today = isoDate(new Date());
+      if (mine.date <= today || theirs.date <= today) throw new ApiError(422, "Only upcoming shifts (from tomorrow) can be swapped");
+      if (mine.pinned || theirs.pinned) throw new ApiError(409, "That shift is locked by the owner and can't be swapped");
+      if (swapList(b).some((r) => isPendingSwap(r) && [r.fromEntryId, r.toEntryId].some((id) => id === mine.id || id === theirs.id))) {
+        throw new ApiError(409, "One of these shifts already has a pending swap request");
+      }
+      const violations = swapViolations(b, latest.entries, mine, theirs);
+      if (violations.length > 0) {
+        throw new ApiError(409, `This swap breaks the roster rules (${violations.join(", ")}) — pick another shift`, { violations });
+      }
+      const note = optionalString(body, "note");
+      const request: SwapRequest = {
+        id: ctx.store.newId("swap"), weekStart: latest.weekStart,
+        fromStaffId: staffId, fromEntryId: mine.id, fromDate: mine.date,
+        toStaffId: theirs.staffId, toEntryId: theirs.id, toDate: theirs.date,
+        ...(note ? { note } : {}),
+        status: "pending_peer", createdAt: new Date().toISOString(),
+      };
+      swapList(b).push(request);
+      const me = swapStaffName(b, staffId);
+      notifyStaff(ctx, b, theirs.staffId, "swap_requested",
+        `${me} asks to swap shifts: you work ${mine.date} ${minutesToHHMM(mine.start)}–${minutesToHHMM(mine.end)}, ${me} works your ${theirs.date}. Accept or decline in your portal.`);
+      pushAudit(b, `Swap requested: ${me} (${mine.date}) ⇄ ${swapStaffName(b, theirs.staffId)} (${theirs.date})`, ctx, { swap: request });
+      return { swap: describeSwap(b, request) };
+    },
+  },
+  {
+    // Colleague accepts/declines; requester cancels.
+    method: "PATCH", pattern: /^\/api\/staff-portal\/swaps\/([^/]+)$/, roles: "staff", handler: (ctx, body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const { staffId } = requireStaffUser(ctx);
+      const r = swapList(b).find((x) => x.id === ids[0]);
+      if (!r || (r.fromStaffId !== staffId && r.toStaffId !== staffId)) throw new ApiError(404, "Swap request not found");
+      const action = requireString(body, "action");
+      const from = swapStaffName(b, r.fromStaffId), to = swapStaffName(b, r.toStaffId);
+      if (action === "cancel") {
+        if (r.fromStaffId !== staffId) throw new ApiError(403, "Only the person who asked can cancel");
+        if (!isPendingSwap(r)) throw new ApiError(409, `Swap is already ${r.status}`);
+        r.status = "cancelled";
+        notifyStaff(ctx, b, r.toStaffId, "swap_update", `${from} cancelled the swap request (${r.fromDate} ⇄ ${r.toDate}).`);
+      } else if (action === "accept" || action === "decline") {
+        if (r.toStaffId !== staffId) throw new ApiError(403, "Only the colleague asked can answer");
+        if (r.status !== "pending_peer") throw new ApiError(409, `Swap is already ${r.status}`);
+        r.peerRespondedAt = new Date().toISOString();
+        if (action === "decline") {
+          r.status = "declined";
+          notifyStaff(ctx, b, r.fromStaffId, "swap_update", `${to} declined your swap request (${r.fromDate} ⇄ ${r.toDate}).`);
+        } else {
+          r.status = "pending_owner";
+          notifyStaff(ctx, b, r.fromStaffId, "swap_update", `${to} accepted your swap (${r.fromDate} ⇄ ${r.toDate}) — waiting for the owner's approval.`);
+          notifyOwners(ctx, b, `Shift swap to approve: ${from} (${r.fromDate}) ⇄ ${to} (${r.toDate}) — both agreed.`);
+        }
+      } else {
+        throw new ApiError(422, "action must be accept | decline | cancel");
+      }
+      ctx.store.save();
+      return { swap: describeSwap(b, r) };
+    },
+  },
+  {
+    method: "GET", pattern: /^\/api\/swaps$/, roles: "owner", handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      return { swaps: swapList(b).map((r) => describeSwap(b, r)).reverse() };
+    },
+  },
+  {
+    // Owner approves (applies the trade) or rejects a swap both staff agreed to.
+    method: "POST", pattern: /^\/api\/swaps\/([^/]+)\/decide$/, roles: "owner", handler: (ctx, body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const r = swapList(b).find((x) => x.id === ids[0]);
+      if (!r) throw new ApiError(404, "Swap request not found");
+      if (r.status !== "pending_owner") throw new ApiError(409, r.status === "pending_peer" ? "The colleague hasn't accepted yet" : `Swap is already ${r.status}`);
+      const action = requireString(body, "action");
+      const from = swapStaffName(b, r.fromStaffId), to = swapStaffName(b, r.toStaffId);
+      const decisionNote = optionalString(body, "note");
+      if (action === "reject") {
+        r.status = "rejected"; r.decidedAt = new Date().toISOString();
+        if (decisionNote) r.decisionNote = decisionNote;
+        const msg = `The owner rejected the swap ${r.fromDate} ⇄ ${r.toDate}${decisionNote ? `: ${decisionNote}` : ""}.`;
+        notifyStaff(ctx, b, r.fromStaffId, "swap_update", msg);
+        notifyStaff(ctx, b, r.toStaffId, "swap_update", msg);
+        pushAudit(b, `Swap rejected: ${from} ⇄ ${to}`, ctx, { swap: r });
+        return { swap: describeSwap(b, r) };
+      }
+      if (action !== "approve") throw new ApiError(422, "action must be approve | reject");
+      const force = body.force === true;
+
+      const applied = withRosterWeek(b, r.weekStart, () => {
+        const a = b.roster.entries.find((e) => e.id === r.fromEntryId);
+        const c = b.roster.entries.find((e) => e.id === r.toEntryId);
+        if (!a || !c || a.staffId !== r.fromStaffId || c.staffId !== r.toStaffId) {
+          throw new ApiError(409, "These shifts have changed since the request — reject it and ask the staff to request again");
+        }
+        const violations = swapViolations(b, b.roster.entries, a, c);
+        if (violations.length > 0 && !force) {
+          throw new ApiError(409, "Swap violates hard rules", { violations, hint: "Send force:true to approve anyway (shifts will be pinned + flagged)." });
+        }
+        a.staffId = r.toStaffId; c.staffId = r.fromStaffId;
+        a.changeNote = `⇄ Swapped: ${to} works this (was ${from})`;
+        c.changeNote = `⇄ Swapped: ${from} works this (was ${to})`;
+        if (force && violations.length > 0) { a.pinned = c.pinned = true; a.ruleWarning = c.ruleWarning = true; }
+        b.roster.warnings = rescanWarnings(b.roster);
+        return { a: { ...a }, c: { ...c } };
+      });
+      // Mirror into the latest published copy of that week: staff see it now.
+      const pub = [...b.published].reverse().find((p) => p.weekStart === r.weekStart);
+      if (pub) pub.entries = pub.entries.map((e) => e.id === applied.a.id ? { ...applied.a } : e.id === applied.c.id ? { ...applied.c } : e);
+
+      r.status = "approved"; r.decidedAt = new Date().toISOString();
+      if (decisionNote) r.decisionNote = decisionNote;
+      notifyStaff(ctx, b, r.fromStaffId, "swap_update", `Swap approved: you now work ${r.toDate} instead of ${r.fromDate}.`);
+      notifyStaff(ctx, b, r.toStaffId, "swap_update", `Swap approved: you now work ${r.fromDate} instead of ${r.toDate}.`);
+      pushAudit(b, `Swap approved: ${from} (${r.fromDate}) ⇄ ${to} (${r.toDate})`, ctx, { swap: r });
+      return { swap: describeSwap(b, r), warnings: b.roster.warnings };
+    },
+  },
+];
+
+export const allRoutes: RouteDef[] = [...routes, ...replacementRoutes, ...swapRoutes];

@@ -75,6 +75,30 @@ export interface ReplacementRequest {
   respondedAt?: string;
 }
 
+/**
+ * Staff-to-staff shift swap request. Flow: requester asks a colleague
+ * (pending_peer) -> colleague accepts (pending_owner) or declines -> owner
+ * approves (approved: the two shifts trade people, rule-checked) or rejects.
+ * The requester can cancel while it is still pending.
+ */
+export type SwapStatus = "pending_peer" | "pending_owner" | "approved" | "declined" | "rejected" | "cancelled";
+export interface SwapRequest {
+  id: string;
+  weekStart: string;
+  fromStaffId: string;
+  fromEntryId: string;
+  fromDate: string;
+  toStaffId: string;
+  toEntryId: string;
+  toDate: string;
+  note?: string;
+  status: SwapStatus;
+  createdAt: string;
+  peerRespondedAt?: string;
+  decidedAt?: string;
+  decisionNote?: string;
+}
+
 export type AttendanceStatus = "present" | "late" | "absent" | "on_leave";
 
 export interface AttendanceRecord {
@@ -102,7 +126,7 @@ export interface Notification {
   type:
     | "leave_requested" | "leave_approved" | "leave_denied" | "proof_added"
     | "replacement_requested" | "replacement_accepted" | "replacement_declined"
-    | "roster_published" | "info";
+    | "roster_published" | "swap_requested" | "swap_update" | "info";
   message: string;
   at: string;
   read: boolean;
@@ -120,6 +144,8 @@ export interface BusinessData {
   weekDrafts: Record<string, { entries: RosterEntry[]; warnings: unknown[]; seed: number }>;
   published: PublishedRoster[]; // newest last
   replacements: ReplacementRequest[];
+  /** Staff shift-swap requests (optional: older store.json files lack it). */
+  swapRequests?: SwapRequest[];
   attendance: AttendanceRecord[];
   notifications: Notification[];
   /** Per-business audit trail (spliced out of the chat module's global log on apply). */
@@ -127,6 +153,15 @@ export interface BusinessData {
 }
 
 // ── Password helpers (scrypt; never store plaintext) ─────────────────────────
+
+/**
+ * True once a week has been published. A published week is never re-planned
+ * by the engine again (no Regenerate, no engine re-run on approvals, no AI
+ * "generate roster"): from then on only swaps and replacements change it.
+ */
+export function isWeekPublished(b: BusinessData, weekStart: string): boolean {
+  return b.published.some((p) => p.weekStart === weekStart);
+}
 
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString("hex");

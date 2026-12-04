@@ -266,8 +266,9 @@ export function LeavePage() {
       <ConfirmDialog open={allocAllOpen} busy={busy} title="Approve all pending requests?"
         message={
           <div className="space-y-1.5">
-            <p>The scheduling engine will re-run the whole week with <strong>{requested.length}</strong> pending off-day/leave request(s) approved together.</p>
-            <p className="text-xs">⚠️ Unlocked (unpinned) shifts may be rearranged to satisfy the requests. Pinned shifts are kept. Shortfalls will be reported with alternative dates.</p>
+            <p>Approve <strong>{requested.length}</strong> pending off-day/leave request(s).</p>
+            <p className="text-xs">Leave, and any request in an already <strong>published</strong> week, only opens that staff's shift and arranges cover (day swap or replacement) — the rest of the roster stays as it is.</p>
+            <p className="text-xs">⚠️ Off days in a week that is <strong>not yet published</strong> re-run the scheduling engine: unpinned shifts may be rearranged; pinned shifts are kept. Shortfalls are reported with alternative dates.</p>
           </div>
         }
         confirmLabel="Approve all" tone="danger" onConfirm={allocateAll} onCancel={() => setAllocAllOpen(false)} />

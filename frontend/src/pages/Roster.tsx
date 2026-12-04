@@ -8,7 +8,7 @@ import {
   AlertTriangle, ArrowLeftRight, ChevronLeft, ChevronRight, Clock, ImageIcon, List, Pin,
   Plus, RefreshCw, Send, Users,
 } from "lucide-react";
-import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff } from "../api";
+import { api, friendlyError, type Branch, type DraftRoster, type RosterEntry, type ShiftTemplate, type Staff, type SwapRequest } from "../api";
 import { exportNodeToPng } from "../export";
 import {
   addDaysIso, Badge, Button, Card, ConfirmDialog, currentMondayIso, dayName, EmptyState, ErrorState, Field,
@@ -193,11 +193,18 @@ export function RosterPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-navy-800">Shift Roster</h1>
-          <p className="text-xs text-slate-500">{weekRangeLabel(data.weekStart)} (Mon–Sun) ·<Badge tone="amber">draft</Badge></p>
+          <p className="text-xs text-slate-500">{weekRangeLabel(data.weekStart)} (Mon–Sun) · {data.published
+            ? <Badge tone="green">published</Badge>
+            : <Badge tone="amber">draft</Badge>}</p>
+          {data.published && (
+            <p className="mt-0.5 text-[11px] text-slate-500">Published weeks aren't regenerated — swap staff or assign a replacement, then Publish again.</p>
+          )}
         </div>
         {/* Primary actions: always visible */}
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={doGenerate} loading={busy}><RefreshCw size={14} /> {entries.length ? "Regenerate" : "Generate"}</Button>
+          {!data.published && (
+            <Button onClick={doGenerate} loading={busy}><RefreshCw size={14} /> {entries.length ? "Regenerate" : "Generate"}</Button>
+          )}
           <Button variant="success" onClick={() => setPublishOpen(true)}><Send size={14} /> Publish</Button>
         </div>
       </div>
@@ -226,7 +233,7 @@ export function RosterPage() {
         <Button onClick={() => { setAddDate(null); setAddShop(null); setAddOpen(true); }} variant="secondary"><Plus size={14} /> Add shift</Button>
         {swapSel && (
           <span className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">
-            Swapping {staffName(swapSel.staffId)} ({dayName(swapSel.date)}) — click another chip to complete
+            Swapping {staffName(swapSel.staffId)} ({dayName(swapSel.date)} {swapSel.date.slice(5)}) — now click the shift to swap with
             <button className="ml-2 underline" onClick={() => setSwapSel(null)}>cancel</button>
           </span>
         )}
@@ -237,6 +244,9 @@ export function RosterPage() {
       </div>
 
       {showWarnings()}
+
+      {/* Staff swap requests waiting for the owner */}
+      <SwapRequestsPanel onChanged={load} />
 
       {/* Ungiven off-day requests (Lityang's bench, F3) — engine could not honour them */}
       {ungiven.length > 0 && (
@@ -411,9 +421,10 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                           // the PNG export lists just whoever works the shift).
                           const onLeave = e.leaveByStaffId && e.leaveByStaffId !== e.staffId ? e.leaveByStaffId : null;
                           return (
-                            <button key={e.id}
+                            <div key={e.id} role="button" tabIndex={0}
                               onClick={() => (swapSel && swapSel.id !== e.id ? onSwap(swapSel, e) : swapSel ? setSwapSelLocal(e) : onEdit(e))}
-                              className={`w-full rounded-md border px-1.5 py-1 text-left text-[11px] transition-colors hover:border-navy-400
+                              onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); (swapSel && swapSel.id !== e.id ? onSwap(swapSel, e) : swapSel ? setSwapSelLocal(e) : onEdit(e)); } }}
+                              className={`w-full cursor-pointer rounded-md border px-1.5 py-1 text-left text-[11px] transition-colors hover:border-navy-400
                                 ${swapSel?.id === e.id ? "border-amber-400 bg-amber-50"
                                   : open ? "border-red-300 bg-red-50 text-red-700"
                                   : e.status === "replacement" ? "border-emerald-300 bg-emerald-50 text-emerald-800"
@@ -440,21 +451,29 @@ function WeekView({ dates, entries, branches, staffName, template, onEdit, onPin
                                 {e.changeNote && !open && !onLeave && <span className="truncate text-[10px] italic text-slate-400" title={e.changeNote}>{e.changeNote}</span>}
                               </div>
                               {t && <div className="text-[10px] text-slate-400">{t.name}</div>}
-                              <div className="mt-1 flex justify-end gap-1.5 border-t border-slate-100 pt-1">
+                              <div className="mt-1 flex flex-wrap justify-end gap-1 border-t border-slate-100 pt-1">
+                                {!open && (
+                                  <button
+                                    onClick={(ev) => { ev.stopPropagation(); onSwapSel(swapSel?.id === e.id ? null : e); }}
+                                    className="min-h-[32px] flex-1 rounded border border-amber-200 bg-white px-1 text-[11px] font-medium text-amber-700 hover:bg-amber-50 active:bg-amber-100"
+                                    title="Swap this person with another shift: click Swap, then click the other shift">
+                                    {swapSel?.id === e.id ? "Cancel" : "Swap"}
+                                  </button>
+                                )}
                                 <button
                                   onClick={(ev) => { ev.stopPropagation(); onPin(e); }}
-                                  className="min-h-[44px] min-w-[44px] rounded border border-slate-200 bg-white px-2 text-[11px] font-medium text-navy-600 hover:bg-navy-50 active:bg-navy-100"
+                                  className="min-h-[32px] flex-1 rounded border border-slate-200 bg-white px-1 text-[11px] font-medium text-navy-600 hover:bg-navy-50 active:bg-navy-100"
                                   title={e.pinned ? "Unpin" : "Pin"}>
                                   {e.pinned ? "Unpin" : "Pin"}
                                 </button>
                                 <button
                                   onClick={(ev) => { ev.stopPropagation(); onRemove(e); }}
-                                  className="min-h-[44px] min-w-[44px] rounded border border-red-200 bg-white px-2 text-[11px] font-medium text-red-600 hover:bg-red-50 active:bg-red-100"
+                                  className="min-h-[32px] flex-1 rounded border border-red-200 bg-white px-1 text-[11px] font-medium text-red-600 hover:bg-red-50 active:bg-red-100"
                                   title="Remove shift">
                                   Remove
                                 </button>
                               </div>
-                            </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -847,3 +866,65 @@ function HoursMonitor({ entries, staff }: { entries: RosterEntry[]; staff: Staff
 }
 
 // ── Swap modal (P3) ──────────────────────────────────────────────────────────
+
+// Staff-to-staff swap requests: both staff agreed → owner approves/rejects.
+// Approving trades the two shifts on the draft AND the published copy.
+function SwapRequestsPanel({ onChanged }: { onChanged: () => Promise<void> | void }) {
+  const [swaps, setSwaps] = useState<SwapRequest[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [forceAsk, setForceAsk] = useState<{ swap: SwapRequest; violations: string[] } | null>(null);
+  const toast = useToast();
+  const load = useCallback(async () => {
+    try { setSwaps((await api.ownerSwaps()).swaps); } catch { /* panel is optional */ }
+  }, []);
+  useEffectOnce(() => { void load(); });
+
+  const decide = async (r: SwapRequest, action: "approve" | "reject", force?: boolean) => {
+    setBusyId(r.id);
+    try {
+      await api.decideSwap(r.id, action, force);
+      toast("success", action === "approve" ? `Swap approved: ${r.fromName} ⇄ ${r.toName}` : "Swap rejected — both staff notified");
+      setForceAsk(null);
+      await load(); await onChanged();
+    } catch (err: any) {
+      if (err?.details?.violations && !force) setForceAsk({ swap: r, violations: err.details.violations as string[] });
+      else toast("error", friendlyError(err));
+    } finally { setBusyId(null); }
+  };
+
+  const shift = (s: SwapRequest["fromShift"], d: string) => s ? `${dayName(s.date)} ${s.date.slice(5)} ${hhmm(s.start)}–${hhmm(s.end)} · ${s.shopId}` : d;
+  const pending = swaps.filter((r) => r.status === "pending_owner");
+  const waiting = swaps.filter((r) => r.status === "pending_peer");
+  if (pending.length === 0 && waiting.length === 0) return null;
+
+  return (
+    <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-navy-800">
+      <p className="mb-1.5 flex items-center gap-1.5 font-semibold"><ArrowLeftRight size={13} /> Shift swap requests from staff</p>
+      <div className="space-y-1.5">
+        {pending.map((r) => (
+          <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-200 bg-white px-2 py-1.5">
+            <span>
+              <strong>{r.fromName}</strong> ({shift(r.fromShift, r.fromDate)}) ⇄ <strong>{r.toName}</strong> ({shift(r.toShift, r.toDate)})
+              {r.note && <span className="ml-1 italic text-slate-400">"{r.note}"</span>}
+              <Badge className="ml-1.5" tone="green">both agreed</Badge>
+            </span>
+            <span className="flex gap-1.5">
+              <Button variant="success" loading={busyId === r.id} onClick={() => void decide(r, "approve")}>Approve</Button>
+              <Button variant="secondary" disabled={busyId === r.id} onClick={() => void decide(r, "reject")}>Reject</Button>
+            </span>
+          </div>
+        ))}
+        {waiting.map((r) => (
+          <div key={r.id} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-slate-500">
+            {r.fromName} ({shift(r.fromShift, r.fromDate)}) ⇄ {r.toName} ({shift(r.toShift, r.toDate)}) — waiting for {r.toName} to accept
+          </div>
+        ))}
+      </div>
+      <ConfirmDialog open={forceAsk !== null} title="Swap breaks roster rules"
+        message={forceAsk ? `Rules broken: ${forceAsk.violations.join(", ")}. Approve anyway? Both shifts will be pinned and flagged.` : ""}
+        confirmLabel="Approve anyway" tone="danger" busy={busyId !== null}
+        onConfirm={() => { if (forceAsk) void decide(forceAsk.swap, "approve", true); }}
+        onCancel={() => setForceAsk(null)} />
+    </div>
+  );
+}

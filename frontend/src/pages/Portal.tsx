@@ -6,9 +6,9 @@
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
+  ArrowLeftRight, CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
-import { api, LEAVE_REASONS, REQUEST_KIND_LABEL, requestKind, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
+import { api, LEAVE_REASONS, REQUEST_KIND_LABEL, requestKind, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry, type SwapRequest, type SwapTarget } from "../api";
 import { useAuth } from "../auth";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, hhmm, Loading,
@@ -191,6 +191,7 @@ export function PortalPage() {
       {/* Two separate requests — both wait for the owner's approval */}
       <OffDayForm onDone={load} />
       <LeaveForm onDone={load} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
+      <SwapCard onDone={load} myStaffId={user?.staffId} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
 
       {/* Request history (off days + leave) */}
       <Card title="My requests">
@@ -374,6 +375,135 @@ function LeaveForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; m
         </Button>
         <p className="text-[11px] text-slate-400">Apply at least one day before the shift (earliest: {earliest}). Your manager approves it and arranges cover.</p>
       </form>
+    </Card>
+  );
+}
+
+// ── Swap a shift with a colleague: they accept, then the owner approves ─────
+const SWAP_STATUS: Record<SwapRequest["status"], { label: string; tone: "amber" | "green" | "red" | "grey" }> = {
+  pending_peer: { label: "waiting for colleague", tone: "amber" },
+  pending_owner: { label: "waiting for owner approval", tone: "amber" },
+  approved: { label: "approved ✓", tone: "green" },
+  declined: { label: "declined by colleague", tone: "red" },
+  rejected: { label: "not approved", tone: "red" },
+  cancelled: { label: "cancelled", tone: "grey" },
+};
+
+function SwapCard({ myShifts, myStaffId, onDone }: { myShifts: RosterEntry[]; myStaffId?: string; onDone: () => Promise<void> | void }) {
+  const [targets, setTargets] = useState<SwapTarget[]>([]);
+  const [swaps, setSwaps] = useState<SwapRequest[]>([]);
+  const [mine, setMine] = useState("");
+  const [theirs, setTheirs] = useState("");
+  const [note, setNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const toast = useToast();
+
+  const load = useCallback(async () => {
+    const [t, s] = await Promise.all([
+      api.swapTargets().catch(() => ({ weekStart: null, targets: [] as SwapTarget[] })),
+      api.portalSwaps().catch(() => ({ swaps: [] as SwapRequest[] })),
+    ]);
+    setTargets(t.targets); setSwaps(s.swaps);
+  }, []);
+  useEffectOnce(() => { void load(); });
+
+  const earliest = tomorrowIso();
+  const offerable = myShifts.filter((e) => e.date >= earliest && !e.pinned).sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+  const shiftLabel = (s: { date: string; start: number; end: number; shopId: string } | null, fallbackDate: string) =>
+    s ? `${dayName(s.date)} ${s.date.slice(5)} · ${hhmm(s.start)}–${hhmm(s.end)} · ${s.shopId}` : fallbackDate;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!mine || !theirs) { setFormError("Choose your shift and the colleague's shift."); return; }
+    setSubmitting(true);
+    try {
+      const res = await api.requestSwap(mine, theirs, note || undefined);
+      toast("success", `Swap request sent to ${res.swap.toName} — they accept, then the owner approves`);
+      setMine(""); setTheirs(""); setNote("");
+      await load(); await onDone();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Request failed");
+    } finally { setSubmitting(false); }
+  };
+
+  const respond = async (r: SwapRequest, action: "accept" | "decline" | "cancel") => {
+    try {
+      await api.respondSwap(r.id, action);
+      toast("success", action === "accept" ? "Swap accepted — waiting for owner approval" : action === "decline" ? "Swap declined" : "Swap request cancelled");
+      await load(); await onDone();
+    } catch (err) { toast("error", err instanceof Error ? err.message : "Failed"); }
+  };
+
+  return (
+    <Card title={<span className="flex items-center gap-2"><ArrowLeftRight size={14} /> Swap a shift</span>}>
+      <form onSubmit={submit} className="space-y-2.5 text-sm">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">My shift to give</span>
+            <select value={mine} onChange={(e) => setMine(e.target.value)} className={selectCls}>
+              <option value="">Choose your shift…</option>
+              {offerable.map((e) => (
+                <option key={e.id} value={e.id}>{dayName(e.date)} {e.date.slice(5)} · {hhmm(e.start)}–{hhmm(e.end)} · {e.shopId}</option>
+              ))}
+            </select>
+            {offerable.length === 0 && <span className="mt-1 block text-[11px] text-slate-400">No upcoming shifts from tomorrow onwards.</span>}
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Colleague's shift I take</span>
+            <select value={theirs} onChange={(e) => setTheirs(e.target.value)} className={selectCls}>
+              <option value="">Choose a colleague's shift…</option>
+              {targets.map((t) => (
+                <option key={t.id} value={t.id}>{t.staffName} — {dayName(t.date)} {t.date.slice(5)} · {hhmm(t.start)}–{hhmm(t.end)} · {t.shopId}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-600">Note (optional)</span>
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="e.g. doctor appointment that morning" className={inputCls} />
+        </label>
+        {formError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{formError}</p>}
+        <Button type="submit" loading={submitting} disabled={!mine || !theirs || submitting}>
+          <Send size={12} /> Ask to swap
+        </Button>
+        <p className="text-[11px] text-slate-400">Your colleague accepts first, then the owner approves. Rules (hours, rest, allowed shops) are checked.</p>
+      </form>
+
+      {swaps.length > 0 && (
+        <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
+          {swaps.map((r) => {
+            const incoming = r.toStaffId === myStaffId;
+            const st = SWAP_STATUS[r.status];
+            return (
+              <div key={r.id} className={`rounded-lg border px-3 py-2 text-sm ${incoming && r.status === "pending_peer" ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-navy-700">
+                    {incoming ? `${r.fromName} asks you to swap` : `You asked ${r.toName}`}
+                  </span>
+                  <Badge tone={st.tone}>{st.label}</Badge>
+                </div>
+                <div className="mt-1 text-xs text-slate-600">
+                  {incoming ? "You'd work" : "You give"}: <strong>{shiftLabel(r.fromShift, r.fromDate)}</strong><br />
+                  {incoming ? "and give" : "You take"}: <strong>{shiftLabel(r.toShift, r.toDate)}</strong>
+                  {r.note && <span className="ml-1 italic text-slate-400">"{r.note}"</span>}
+                  {r.decisionNote && <span className="ml-1 text-slate-500">· {r.decisionNote}</span>}
+                </div>
+                {incoming && r.status === "pending_peer" && (
+                  <div className="mt-2 flex gap-2">
+                    <Button variant="success" onClick={() => void respond(r, "accept")}><Check size={13} /> Accept</Button>
+                    <Button variant="secondary" onClick={() => void respond(r, "decline")}><X size={13} /> Decline</Button>
+                  </div>
+                )}
+                {!incoming && (r.status === "pending_peer" || r.status === "pending_owner") && (
+                  <div className="mt-2"><Button variant="ghost" onClick={() => void respond(r, "cancel")}>Cancel request</Button></div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </Card>
   );
 }
