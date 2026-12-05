@@ -1,14 +1,14 @@
 // Staff portal — mobile-first. Own published shifts, today's shift, team
-// roster, off-day request history with allocation outcomes, replacement
-// requests (accept/decline), published roster.
+// roster, "Request an off day" (any date) and "Apply leave" (own shift, ≥1 day
+// ahead) — both owner-approved — request history, replacement requests.
 // Drafts and other staff's private records are never visible (server-enforced).
 
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
+  ArrowLeftRight, CalendarDays, CalendarPlus, Check, LogOut, Paperclip, RefreshCw, Send, Users, X,
 } from "lucide-react";
-import { api, LEAVE_REASONS, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry } from "../api";
+import { api, LEAVE_REASONS, REQUEST_KIND_LABEL, requestKind, type LeaveReason, type OffDayRequest, type ReplacementRequest, type RosterEntry, type SwapRequest, type SwapTarget } from "../api";
 import { useAuth } from "../auth";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, hhmm, Loading,
@@ -16,7 +16,7 @@ import {
 } from "../ui";
 
 interface PortalData {
-  roster: { weekStart: string; publishedAt: string; entries: RosterEntry[] } | null;
+  roster: Awaited<ReturnType<typeof api.portalRoster>> | null;
   replacements: ReplacementRequest[];
   offdays: OffDayRequest[];
 }
@@ -62,7 +62,8 @@ export function PortalPage() {
 
   const today = new Date().toISOString().slice(0, 10);
   const todayShifts = (data.roster?.entries ?? []).filter((e) => e.date === today);
-  const upcoming = (data.roster?.entries ?? []).filter((e) => e.date > today);
+  const upcoming = (data.roster?.entries ?? []).filter((e) => e.date > today)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
   const restDays = (data.roster ? 7 - new Set(data.roster.entries.map((e) => e.date)).size : 0);
   const pendingReps = data.replacements.filter((r) => r.status === "pending");
 
@@ -143,16 +144,30 @@ export function PortalPage() {
           <EmptyState title="No published shifts" />
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {data.roster.entries.map((e) => (
-              <div key={e.id} className={`rounded-lg border px-3 py-2 text-sm ${e.date === today ? "border-emerald-300 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+            {[
+              ...data.roster.entries.map((e) => ({ kind: "work" as const, key: e.id, date: e.date, start: e.start, e })),
+              ...(data.roster.leaveDays ?? []).map((l) => ({ kind: "leave" as const, key: `leave-${l.id}`, date: l.date, start: l.start, l })),
+            ].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start).map((item) => item.kind === "leave" ? (
+              <div key={item.key} className="rounded-lg border border-red-200 bg-red-50/60 px-3 py-2 text-sm">
                 <div className="flex justify-between">
-                  <span className="font-medium text-navy-700">{dayName(e.date)} {e.date.slice(5)}</span>
-                  <span className="text-slate-600">{hhmm(e.start)}–{hhmm(e.end)}</span>
+                  <span className="font-medium text-slate-400 line-through decoration-red-500 decoration-2">{dayName(item.l.date)} {item.l.date.slice(5)}</span>
+                  <span className="text-slate-400 line-through decoration-red-500 decoration-2">{hhmm(item.l.start)}–{hhmm(item.l.end)}</span>
                 </div>
-                {e.breakStart !== undefined && e.breakEnd !== undefined && (
-                  <p className="text-xs text-amber-700">☕ {hhmm(e.breakStart)}–{hhmm(e.breakEnd)}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                  <Badge tone="red">On leave{item.l.reason ? ` · ${item.l.reason}` : ""}</Badge>
+                  <span className="text-slate-600">{item.l.coverName ? `${item.l.coverName} covers` : "Cover being arranged"}</span>
+                </div>
+              </div>
+            ) : (
+              <div key={item.key} className={`rounded-lg border px-3 py-2 text-sm ${item.e.date === today ? "border-emerald-300 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                <div className="flex justify-between">
+                  <span className="font-medium text-navy-700">{dayName(item.e.date)} {item.e.date.slice(5)}</span>
+                  <span className="text-slate-600">{hhmm(item.e.start)}–{hhmm(item.e.end)}</span>
+                </div>
+                {item.e.breakStart !== undefined && item.e.breakEnd !== undefined && (
+                  <p className="text-xs text-amber-700">☕ {hhmm(item.e.breakStart)}–{hhmm(item.e.breakEnd)}</p>
                 )}
-                {e.status === "replacement" && <Badge tone="green" className="mt-1">replacement</Badge>}
+                {item.e.status === "replacement" && <Badge tone="green" className="mt-1">replacement</Badge>}
               </div>
             ))}
             <div className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-400">
@@ -173,30 +188,37 @@ export function PortalPage() {
         </Card>
       )}
 
-      {/* Request an off day (F9: optional reason + MC/proof attachment) */}
-      <OffDayRequestForm onDone={load} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
+      {/* Two separate requests — both wait for the owner's approval */}
+      <OffDayForm onDone={load} />
+      <LeaveForm onDone={load} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
+      <SwapCard onDone={load} myStaffId={user?.staffId} myShifts={(data.roster?.entries ?? []).filter((e) => e.staffId === user?.staffId)} />
 
-      {/* Off-day requests (engine allocation outcomes) */}
-      <Card title="My off-day requests">
+      {/* Request history (off days + leave) */}
+      <Card title="My requests">
         {data.offdays.length === 0 ? (
-          <EmptyState title="No off-day requests" hint="Submit a request above; the scheduling engine allocates it automatically." />
+          <EmptyState title="No requests yet" hint="Request an off day or apply for leave above. Your manager approves each one." />
         ) : (
           <div className="space-y-2">
-            {data.offdays.map((r) => (
-              <div key={r.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${r.status === "given" ? "border-emerald-200 bg-emerald-50" : r.status === "not_given" ? "border-red-200 bg-red-50" : "border-amber-200 bg-amber-50"}`}>
+            {data.offdays.slice().sort((a, b) => b.date.localeCompare(a.date)).map((r) => (
+              <div key={r.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${r.status === "given" ? "border-emerald-200 bg-emerald-50" : r.status === "not_given" ? "border-red-200 bg-red-50" : r.status === "cancelled" ? "border-slate-200 bg-white" : "border-amber-200 bg-amber-50"}`}>
                 <div>
-                  <span className="font-medium text-navy-700">{dayName(r.date)} {r.date}</span>
-                  {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
+                  <Badge tone={requestKind(r) === "leave" ? "red" : "navy"}>{REQUEST_KIND_LABEL[requestKind(r)]}</Badge>
+                  <span className="ml-2 font-medium text-navy-700">{dayName(r.date)} {r.date}</span>
+                  {r.reason && <Badge className="ml-2" tone="grey">{r.reason}</Badge>}
                   {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
                   {(r.attachments?.length ?? 0) > 0 && (
                     <span className="ml-2 text-[11px] text-slate-500"><Paperclip size={10} className="inline" /> {r.attachments!.length} file(s) attached</span>
                   )}
                 </div>
                 <div className="text-xs">
-                  {r.status === "requested" && <Badge tone="amber">awaiting allocation</Badge>}
-                  {r.status === "given" && <Badge tone="green">allocated ✓</Badge>}
+                  {r.status === "requested" && <Badge tone="amber">waiting for owner approval</Badge>}
+                  {r.status === "given" && <Badge tone="green">approved ✓</Badge>}
                   {r.status === "not_given" && (
-                    <span className="text-slate-600"><Badge tone="red">not given</Badge> · alternative: <strong>{r.alternativeDate ?? "none"}</strong></span>
+                    <span className="text-slate-600">
+                      <Badge tone="red">not approved</Badge>
+                      {r.notGivenReason && <> · {r.notGivenReason}</>}
+                      {r.alternativeDate && <> · suggested instead: <strong>{r.alternativeDate}</strong></>}
+                    </span>
                   )}
                   {r.status === "cancelled" && <Badge tone="grey">cancelled</Badge>}
                 </div>
@@ -204,7 +226,6 @@ export function PortalPage() {
             ))}
           </div>
         )}
-        <p className="mt-2 text-[11px] text-slate-400">Allocation happens automatically when the roster is generated — no approval needed.</p>
       </Card>
 
       <ConfirmDialog
@@ -219,14 +240,18 @@ export function PortalPage() {
   );
 }
 
-// ── Off-day request form (F9: reason category + optional MC/proof upload) ────
-function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; myShifts: RosterEntry[] }) {
-  // Staff pick WHICH SHIFT they need off (their own scheduled shifts), not a
-  // raw date — clearer and prevents requesting a day they don't work.
+// Local (browser) dates, so "today" matches the shop's clock, not UTC.
+const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const todayIso = () => isoLocal(new Date());
+const tomorrowIso = () => { const d = new Date(); d.setDate(d.getDate() + 1); return isoLocal(d); };
+
+const selectCls = "w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500";
+const inputCls = "w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky-500";
+
+// ── Request an off day: ANY date, no shift needed ───────────────────────────
+function OffDayForm({ onDone }: { onDone: () => Promise<void> | void }) {
   const [date, setDate] = useState("");
-  const [reason, setReason] = useState<string>("Sick/MC");
   const [note, setNote] = useState("");
-  const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const toast = useToast();
@@ -234,13 +259,12 @@ function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> |
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
-    if (!date) { setFormError("Choose which shift you need off."); return; }
+    if (!date) { setFormError("Choose the date you want off."); return; }
     setSubmitting(true);
     try {
-      const res = await api.requestOffday(date, { reason: reason as LeaveReason, note: note || undefined });
-      if (file) await api.uploadLeaveProof(res.request.id, file);
-      toast("success", `Off-day request for ${date} submitted${file ? " with proof attached" : ""}`);
-      setDate(""); setNote(""); setFile(null);
+      await api.requestOffday(date, { kind: "offday", note: note || undefined });
+      toast("success", `Off-day request for ${date} sent — waiting for owner approval`);
+      setDate(""); setNote("");
       await onDone();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Request failed");
@@ -254,34 +278,82 @@ function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> |
       <form onSubmit={submit} className="space-y-2.5 text-sm">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label className="block">
-            <span className="mb-1 block text-xs font-medium text-slate-600">Which shift do you need off?</span>
-            <select value={date} onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Date you want off</span>
+            <input type="date" value={date} min={todayIso()} onChange={(e) => setDate(e.target.value)} className={inputCls} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Note (optional)</span>
+            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="e.g. family trip" className={inputCls} />
+          </label>
+        </div>
+        {formError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{formError}</p>}
+        <Button type="submit" loading={submitting} disabled={!date || submitting}>
+          <Send size={12} /> Send request
+        </Button>
+        <p className="text-[11px] text-slate-400">Any date is fine. Your manager approves it before it shows on the roster.</p>
+      </form>
+    </Card>
+  );
+}
+
+// ── Apply leave: one of MY shifts, at least one day before it ───────────────
+function LeaveForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; myShifts: RosterEntry[] }) {
+  const [date, setDate] = useState("");
+  const [reason, setReason] = useState<string>("Sick/MC");
+  const [note, setNote] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const toast = useToast();
+
+  // Only shifts from tomorrow onwards can take leave (≥1 day notice).
+  const earliest = tomorrowIso();
+  const leaveable = myShifts.filter((e) => e.date >= earliest).sort((a, b) => a.date.localeCompare(b.date));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!date) { setFormError("Choose which shift you need leave for."); return; }
+    setSubmitting(true);
+    try {
+      const res = await api.requestOffday(date, { kind: "leave", reason: reason as LeaveReason, note: note || undefined });
+      if (file) await api.uploadLeaveProof(res.request.id, file);
+      toast("success", `Leave for ${date} sent${file ? " with proof attached" : ""} — waiting for owner approval`);
+      setDate(""); setNote(""); setFile(null);
+      await onDone();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Request failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Card title={<span className="flex items-center gap-2"><CalendarDays size={14} /> Apply leave</span>}>
+      <form onSubmit={submit} className="space-y-2.5 text-sm">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Which shift?</span>
+            <select value={date} onChange={(e) => setDate(e.target.value)} className={selectCls}>
               <option value="">Choose your shift…</option>
-              {myShifts
-                .slice()
-                .sort((a, b) => a.date.localeCompare(b.date))
-                .map((e) => (
-                  <option key={e.id} value={e.date}>
-                    {dayName(e.date)} {e.date.slice(5)} · {hhmm(e.start)}–{hhmm(e.end)}
-                  </option>
-                ))}
+              {leaveable.map((e) => (
+                <option key={e.id} value={e.date}>
+                  {dayName(e.date)} {e.date.slice(5)} · {hhmm(e.start)}–{hhmm(e.end)}
+                </option>
+              ))}
             </select>
-            {myShifts.length === 0 && <span className="mt-1 block text-[11px] text-slate-400">No shifts scheduled this week.</span>}
+            {leaveable.length === 0 && <span className="mt-1 block text-[11px] text-slate-400">No upcoming shifts from tomorrow onwards.</span>}
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-slate-600">Reason</span>
-            <select value={reason} onChange={(e) => setReason(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500">
+            <select value={reason} onChange={(e) => setReason(e.target.value)} className={selectCls}>
               {LEAVE_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
             </select>
           </label>
         </div>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-600">Note (optional)</span>
-          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120}
-            placeholder="Anything the owner should know"
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky-500" />
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="Anything the owner should know" className={inputCls} />
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-600">Attach MC / Proof (JPG, PNG, PDF · max 5 MB · optional)</span>
@@ -299,10 +371,139 @@ function OffDayRequestForm({ onDone, myShifts }: { onDone: () => Promise<void> |
         </label>
         {formError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{formError}</p>}
         <Button type="submit" loading={submitting} disabled={!date || submitting}>
-          <Send size={12} /> Submit request
+          <Send size={12} /> Apply leave
         </Button>
-        <p className="text-[11px] text-slate-400">The scheduling engine allocates requests during roster generation — within your weekly limit.</p>
+        <p className="text-[11px] text-slate-400">Apply at least one day before the shift (earliest: {earliest}). Your manager approves it and arranges cover.</p>
       </form>
+    </Card>
+  );
+}
+
+// ── Swap a shift with a colleague: they accept, then the owner approves ─────
+const SWAP_STATUS: Record<SwapRequest["status"], { label: string; tone: "amber" | "green" | "red" | "grey" }> = {
+  pending_peer: { label: "waiting for colleague", tone: "amber" },
+  pending_owner: { label: "waiting for owner approval", tone: "amber" },
+  approved: { label: "approved ✓", tone: "green" },
+  declined: { label: "declined by colleague", tone: "red" },
+  rejected: { label: "not approved", tone: "red" },
+  cancelled: { label: "cancelled", tone: "grey" },
+};
+
+function SwapCard({ myShifts, myStaffId, onDone }: { myShifts: RosterEntry[]; myStaffId?: string; onDone: () => Promise<void> | void }) {
+  const [targets, setTargets] = useState<SwapTarget[]>([]);
+  const [swaps, setSwaps] = useState<SwapRequest[]>([]);
+  const [mine, setMine] = useState("");
+  const [theirs, setTheirs] = useState("");
+  const [note, setNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const toast = useToast();
+
+  const load = useCallback(async () => {
+    const [t, s] = await Promise.all([
+      api.swapTargets().catch(() => ({ weekStart: null, targets: [] as SwapTarget[] })),
+      api.portalSwaps().catch(() => ({ swaps: [] as SwapRequest[] })),
+    ]);
+    setTargets(t.targets); setSwaps(s.swaps);
+  }, []);
+  useEffectOnce(() => { void load(); });
+
+  const earliest = tomorrowIso();
+  const offerable = myShifts.filter((e) => e.date >= earliest && !e.pinned).sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+  const shiftLabel = (s: { date: string; start: number; end: number; shopId: string } | null, fallbackDate: string) =>
+    s ? `${dayName(s.date)} ${s.date.slice(5)} · ${hhmm(s.start)}–${hhmm(s.end)} · ${s.shopId}` : fallbackDate;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!mine || !theirs) { setFormError("Choose your shift and the colleague's shift."); return; }
+    setSubmitting(true);
+    try {
+      const res = await api.requestSwap(mine, theirs, note || undefined);
+      toast("success", `Swap request sent to ${res.swap.toName} — they accept, then the owner approves`);
+      setMine(""); setTheirs(""); setNote("");
+      await load(); await onDone();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Request failed");
+    } finally { setSubmitting(false); }
+  };
+
+  const respond = async (r: SwapRequest, action: "accept" | "decline" | "cancel") => {
+    try {
+      await api.respondSwap(r.id, action);
+      toast("success", action === "accept" ? "Swap accepted — waiting for owner approval" : action === "decline" ? "Swap declined" : "Swap request cancelled");
+      await load(); await onDone();
+    } catch (err) { toast("error", err instanceof Error ? err.message : "Failed"); }
+  };
+
+  return (
+    <Card title={<span className="flex items-center gap-2"><ArrowLeftRight size={14} /> Swap a shift</span>}>
+      <form onSubmit={submit} className="space-y-2.5 text-sm">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">My shift to give</span>
+            <select value={mine} onChange={(e) => setMine(e.target.value)} className={selectCls}>
+              <option value="">Choose your shift…</option>
+              {offerable.map((e) => (
+                <option key={e.id} value={e.id}>{dayName(e.date)} {e.date.slice(5)} · {hhmm(e.start)}–{hhmm(e.end)} · {e.shopId}</option>
+              ))}
+            </select>
+            {offerable.length === 0 && <span className="mt-1 block text-[11px] text-slate-400">No upcoming shifts from tomorrow onwards.</span>}
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Colleague's shift I take</span>
+            <select value={theirs} onChange={(e) => setTheirs(e.target.value)} className={selectCls}>
+              <option value="">Choose a colleague's shift…</option>
+              {targets.map((t) => (
+                <option key={t.id} value={t.id}>{t.staffName} — {dayName(t.date)} {t.date.slice(5)} · {hhmm(t.start)}–{hhmm(t.end)} · {t.shopId}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-600">Note (optional)</span>
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="e.g. doctor appointment that morning" className={inputCls} />
+        </label>
+        {formError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{formError}</p>}
+        <Button type="submit" loading={submitting} disabled={!mine || !theirs || submitting}>
+          <Send size={12} /> Ask to swap
+        </Button>
+        <p className="text-[11px] text-slate-400">Your colleague accepts first, then the owner approves. Rules (hours, rest, allowed shops) are checked.</p>
+      </form>
+
+      {swaps.length > 0 && (
+        <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
+          {swaps.map((r) => {
+            const incoming = r.toStaffId === myStaffId;
+            const st = SWAP_STATUS[r.status];
+            return (
+              <div key={r.id} className={`rounded-lg border px-3 py-2 text-sm ${incoming && r.status === "pending_peer" ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-navy-700">
+                    {incoming ? `${r.fromName} asks you to swap` : `You asked ${r.toName}`}
+                  </span>
+                  <Badge tone={st.tone}>{st.label}</Badge>
+                </div>
+                <div className="mt-1 text-xs text-slate-600">
+                  {incoming ? "You'd work" : "You give"}: <strong>{shiftLabel(r.fromShift, r.fromDate)}</strong><br />
+                  {incoming ? "and give" : "You take"}: <strong>{shiftLabel(r.toShift, r.toDate)}</strong>
+                  {r.note && <span className="ml-1 italic text-slate-400">"{r.note}"</span>}
+                  {r.decisionNote && <span className="ml-1 text-slate-500">· {r.decisionNote}</span>}
+                </div>
+                {incoming && r.status === "pending_peer" && (
+                  <div className="mt-2 flex gap-2">
+                    <Button variant="success" onClick={() => void respond(r, "accept")}><Check size={13} /> Accept</Button>
+                    <Button variant="secondary" onClick={() => void respond(r, "decline")}><X size={13} /> Decline</Button>
+                  </div>
+                )}
+                {!incoming && (r.status === "pending_peer" || r.status === "pending_owner") && (
+                  <div className="mt-2"><Button variant="ghost" onClick={() => void respond(r, "cancel")}>Cancel request</Button></div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </Card>
   );
 }

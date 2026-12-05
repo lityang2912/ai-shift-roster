@@ -4,7 +4,7 @@
 
 import { useCallback, useState } from "react";
 import { Ban, CalendarX2, Eye, Paperclip, RefreshCw, RotateCcw, Send, Users, X } from "lucide-react";
-import { api, type LeaveAttachment, type OffDayRequest, type ReplacementRequest, type Staff } from "../api";
+import { api, REQUEST_KIND_LABEL, requestKind, type LeaveAttachment, type OffDayRequest, type ReplacementRequest, type Staff } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field, Loading,
   Modal, Select, useAction, useEffectOnce, useToast,
@@ -85,17 +85,29 @@ export function LeavePage() {
     if (ok) setUndoTarget(null);
   };
 
-  // Engine allocation (V11: no owner approval gate — the engine decides).
+  // Owner approval: the engine re-checks the roster with this request as a hard
+  // rule. Nothing is given until the owner presses Approve (or Reject).
   const allocate = async (req: OffDayRequest) => {
     setAllocatingId(req.id);
     const ok = await run(async () => {
       const r = await api.allocateOffday(req.id);
       const w = await api.draft();
       setWarnings(w.warnings.filter((x) => x.code === "SHORT_STAFFED" || x.code === "COVERAGE_BELOW_MIN"));
-      if (r.allocated) toast("success", `Off-day ${req.date} allocated — engine honoured the request`);
-      else toast("info", `Engine could not honour ${req.date}. Alternative proposed: ${r.request.alternativeDate ?? "none"}`);
+      const label = REQUEST_KIND_LABEL[requestKind(req)];
+      if (r.allocated) toast("success", `${label} on ${req.date} approved`);
+      else toast("info", `Could not approve ${req.date} without leaving a shift short. Alternative: ${r.request.alternativeDate ?? "none"}`);
     });
     setAllocatingId(null);
+    if (ok) await load();
+  };
+
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const reject = async (req: OffDayRequest) => {
+    setRejectingId(req.id);
+    const ok = await run(async () => {
+      await api.patchOffday(req.id, { status: "not_given" });
+    }, `${REQUEST_KIND_LABEL[requestKind(req)]} on ${req.date} rejected — ${staffName(req.staffId)} is notified`);
+    setRejectingId(null);
     if (ok) await load();
   };
 
@@ -112,7 +124,7 @@ export function LeavePage() {
     await load();
     setBusy(false);
     setAllocAllOpen(false);
-    toast("success", `Engine allocation complete: ${given} granted, ${refused} refused with alternatives`);
+    toast("success", `Approved ${given}; ${refused} could not be approved (alternatives suggested)`);
   };
 
   const cancel = async () => {
@@ -141,7 +153,7 @@ export function LeavePage() {
         <div className="flex gap-2">
           <Button variant="secondary" onClick={() => { void load(true); }} disabled={refreshing} aria-label="Refresh leave data"><RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /></Button>
           <Button onClick={() => setAllocAllOpen(true)} loading={busy} disabled={requested.length === 0}>
-            <CalendarX2 size={14} /> Allocate all off-days (engine)
+            <CalendarX2 size={14} /> Approve all pending
           </Button>
         </div>
       </div>
@@ -152,18 +164,19 @@ export function LeavePage() {
         </Card>
       )}
 
-      {/* Off-day requests — engine-allocated */}
-      <Card title="Off-day requests (engine-allocated)">
+      {/* Off-day + leave requests — nothing changes until the owner approves */}
+      <Card title="Off-day & leave requests (need your approval)">
         {offdays.length === 0 ? (
-          <EmptyState title="No off-day requests" hint="Staff submit requests from their portal; the scheduling engine allocates them during roster generation." />
+          <EmptyState title="No requests" hint="Staff request off days or apply for leave from their portal. Nothing changes on the roster until you approve." />
         ) : (
           <div className="space-y-2">
             {[...requested, ...decided].map((r) => (
               <div key={r.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${r.status === "requested" ? "border-amber-200 bg-amber-50" : r.status === "given" ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
                 <div>
+                  <Badge className="mr-2" tone={requestKind(r) === "leave" ? "red" : "navy"}>{REQUEST_KIND_LABEL[requestKind(r)]}</Badge>
                   <span className="font-medium text-navy-700">{staffName(r.staffId)}</span>
                   <span className="ml-2 text-slate-500">{dayName(r.date)} {r.date}</span>
-                  {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
+                  {r.reason && <Badge className="ml-2" tone="grey">{r.reason}</Badge>}
                   {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
                 </div>
                 <div className="flex items-center gap-2">
@@ -172,19 +185,24 @@ export function LeavePage() {
                       <Eye size={12} /> View MC / Proof{r.attachments!.length > 1 ? ` (${r.attachments!.length})` : ""}
                     </Button>
                   )}
-                  {r.status === "requested" && <Badge tone="amber">pending allocation</Badge>}
-                  {r.status === "given" && <Badge tone="green">allocated</Badge>}
-                  {r.status === "not_given" && <Badge tone="red">not given</Badge>}
+                  {r.status === "requested" && <Badge tone="amber">waiting for approval</Badge>}
+                  {r.status === "given" && <Badge tone="green">approved</Badge>}
+                  {r.status === "not_given" && <Badge tone="red">rejected</Badge>}
                   {r.status === "cancelled" && <Badge tone="grey">cancelled</Badge>}
                   {r.status === "not_given" && (
                     <span className="text-xs text-slate-500">
-                      {r.notGivenReason} · alternative: <strong>{r.alternativeDate ?? "none"}</strong>
+                      {r.notGivenReason ?? "Rejected by owner"}{r.alternativeDate ? <> · alternative: <strong>{r.alternativeDate}</strong></> : null}
                     </span>
                   )}
                   {r.status === "requested" && (
-                    <Button onClick={() => allocate(r)} loading={allocatingId === r.id} variant="secondary">
-                      <Send size={12} /> Allocate
-                    </Button>
+                    <>
+                      <Button onClick={() => allocate(r)} loading={allocatingId === r.id} variant="success">
+                        <Send size={12} /> Approve
+                      </Button>
+                      <Button onClick={() => reject(r)} loading={rejectingId === r.id} variant="danger">
+                        Reject
+                      </Button>
+                    </>
                   )}
                 </div>
               </div>
@@ -244,15 +262,16 @@ export function LeavePage() {
         message={cancelTarget ? `The request to ${staffName(cancelTarget.staffId)} for ${cancelTarget.date} will be cancelled. The slot stays open.` : ""}
         confirmLabel="Cancel request" tone="danger" onConfirm={cancel} onCancel={() => setCancelTarget(null)} />
 
-      {/* Allocate All confirm — the engine re-runs the whole week, so unlocked shifts may move */}
-      <ConfirmDialog open={allocAllOpen} busy={busy} title="Allocate all off-days?"
+      {/* Approve All confirm — the engine re-runs the whole week, so unlocked shifts may move */}
+      <ConfirmDialog open={allocAllOpen} busy={busy} title="Approve all pending requests?"
         message={
           <div className="space-y-1.5">
-            <p>The scheduling engine will re-run the whole week with <strong>{requested.length}</strong> pending off-day request(s) treated as hard rules.</p>
-            <p className="text-xs">⚠️ Unlocked (unpinned) shifts may be rearranged to satisfy the requests. Pinned shifts are kept. Shortfalls will be reported with alternative dates.</p>
+            <p>Approve <strong>{requested.length}</strong> pending off-day/leave request(s).</p>
+            <p className="text-xs">Leave, and any request in an already <strong>published</strong> week, only opens that staff's shift and arranges cover (day swap or replacement) — the rest of the roster stays as it is.</p>
+            <p className="text-xs">⚠️ Off days in a week that is <strong>not yet published</strong> re-run the scheduling engine: unpinned shifts may be rearranged; pinned shifts are kept. Shortfalls are reported with alternative dates.</p>
           </div>
         }
-        confirmLabel="Allocate all" tone="danger" onConfirm={allocateAll} onCancel={() => setAllocAllOpen(false)} />
+        confirmLabel="Approve all" tone="danger" onConfirm={allocateAll} onCancel={() => setAllocAllOpen(false)} />
 
       {/* fd7aba7: retarget a pending replacement to a different staff member */}
       <Modal open={retargetTarget !== null} title="Retarget replacement" onClose={() => setRetargetTarget(null)}>

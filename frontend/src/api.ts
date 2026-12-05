@@ -56,6 +56,8 @@ export interface RosterEntry {
   pinned: boolean;
   ruleWarning: boolean;
   changeNote?: string;
+  /** Set when this slot was vacated by approved leave: the staff on leave. */
+  leaveByStaffId?: string;
 }
 
 export interface Warning {
@@ -79,8 +81,15 @@ export interface LeaveAttachment {
   uploadedAt: string;
 }
 
+/** "offday" = any date, no shift needed. "leave" = one of my shifts, applied ≥1 day before. */
+export type RequestKind = "offday" | "leave";
+/** Older records have no kind — they are off days. */
+export const requestKind = (r: { kind?: RequestKind }): RequestKind => r.kind ?? "offday";
+export const REQUEST_KIND_LABEL: Record<RequestKind, string> = { offday: "Off day", leave: "Leave" };
+
 export interface OffDayRequest {
   id: string;
+  kind?: RequestKind;
   staffId: string;
   weekStart: string;
   date: string;
@@ -91,6 +100,17 @@ export interface OffDayRequest {
   alternativeDate?: string | null;
   attachments?: LeaveAttachment[];
 }
+
+/** Staff shift swap: colleague accepts, then the owner approves. */
+export type SwapStatus = "pending_peer" | "pending_owner" | "approved" | "declined" | "rejected" | "cancelled";
+export interface SwapShift { date: string; shopId: string; start: number; end: number }
+export interface SwapRequest {
+  id: string; weekStart: string;
+  fromStaffId: string; fromEntryId: string; fromDate: string; fromName: string; fromShift: SwapShift | null;
+  toStaffId: string; toEntryId: string; toDate: string; toName: string; toShift: SwapShift | null;
+  note?: string; status: SwapStatus; createdAt: string; decisionNote?: string;
+}
+export interface SwapTarget extends SwapShift { id: string; staffId: string; staffName: string }
 
 export interface ReplacementRequest {
   id: string;
@@ -189,6 +209,8 @@ export interface DashboardData {
 
 export interface DraftRoster {
   weekStart: string;
+  /** True once this week was published: no Regenerate, only swaps/replacements. */
+  published?: boolean;
   entries: RosterEntry[];
   warnings: Warning[];
   staff: Staff[];
@@ -292,6 +314,9 @@ export const api = {
       : POST<AuthResponse>("/api/auth/login", { username: email, password }),
   loginStaff: (username: string, password: string, businessId?: string) => POST<AuthResponse>("/api/auth/login", { username, password, ...(businessId ? { businessId } : {}) }),
   me: () => GET<{ user: UserInfo; business: { id: string; name: string; weekStart: string } }>("/api/auth/me"),
+  /** Owner: change login username and/or password (signs out other sessions). */
+  updateAccount: (b: { currentPassword: string; username?: string; newPassword?: string }) =>
+    PATCH<{ user: UserInfo; signedOutSessions: number }>("/api/auth/account", b),
   changePassword: (currentPassword: string, newPassword: string) => POST<{ ok: boolean }>("/api/auth/change-password", { currentPassword, newPassword }),
 
   // staff
@@ -318,6 +343,13 @@ export const api = {
   draft: () => GET<DraftRoster>("/api/roster/draft"),
   generate: (seed?: number, weekStart?: string) => POST<{ weekStart: string; entries: RosterEntry[]; warnings: Warning[]; pinnedCount: number; restored?: boolean; ungivenOffDays?: { requestId: string; staffId: string; date: string; reason: string }[] }>("/api/roster/generate", { ...(seed !== undefined ? { seed } : {}), ...(weekStart ? { weekStart } : {}) }),
   addEntry: (b: { shiftTemplateId: string; date: string; staffId?: string; force?: boolean }) => POST<{ entry: RosterEntry; warnings: Warning[] }>("/api/roster/draft/entries", b),
+  /** Day-swap suggestions for a slot vacated by approved leave. */
+  swapOptions: (entryId: string) => GET<{
+    entryId: string; leaverId: string; leaverName: string;
+    options: { partnerEntryId: string; staffId: string; staffName: string; date: string; shopId: string; start: number; end: number }[];
+  }>(`/api/roster/draft/entries/${entryId}/swap-options`),
+  applyDaySwap: (entryId: string, partnerEntryId: string) =>
+    POST<{ entry: RosterEntry; partnerEntry: RosterEntry; warnings: Warning[] }>(`/api/roster/draft/entries/${entryId}/day-swap`, { partnerEntryId }),
   editEntry: (id: string, b: { staffId?: string; shiftTemplateId?: string; date?: string; pinned?: boolean }) => PATCH<{ entry: RosterEntry; warnings: Warning[] }>(`/api/roster/draft/entries/${id}`, b),
   removeEntry: (id: string) => DEL<{ removed: string; warnings: Warning[] }>(`/api/roster/draft/entries/${id}`),
   publish: () => POST<{ published: { weekStart: string; publishedAt: string; publishedBy: string; entries: RosterEntry[] } }>("/api/roster/publish"),
@@ -329,8 +361,8 @@ export const api = {
   allocateOffday: (id: string) => POST<{ allocated: boolean; request: OffDayRequest; warnings: Warning[] }>(`/api/offdays/${id}/allocate`),
   patchOffday: (id: string, b: { cover?: string; status?: string }) => PATCH<{ request: OffDayRequest }>(`/api/offdays/${id}`, b),
   // Staff: request an off day (F9, optional reason category) then attach proof files.
-  requestOffday: (date: string, opts: { note?: string; reason?: LeaveReason } = {}) =>
-    POST<{ request: OffDayRequest }>("/api/offdays", { date, note: opts.note, reason: opts.reason }),
+  requestOffday: (date: string, opts: { kind?: RequestKind; note?: string; reason?: LeaveReason } = {}) =>
+    POST<{ request: OffDayRequest }>("/api/offdays", { kind: opts.kind ?? "offday", date, note: opts.note, reason: opts.reason }),
   uploadLeaveProof: (requestId: string, file: File) => {
     // Read the file client-side and send base64 — the backend only accepts JSON.
     return new Promise<{ attachment: LeaveAttachment; request: OffDayRequest }>((resolveApi, rejectApi) => {
@@ -394,12 +426,25 @@ export const api = {
   whatsappPublished: () => GET<{ weekStart: string; text: string }>("/api/staff-portal/export/whatsapp"),
 
   // staff portal
-  portalRoster: () => GET<{ weekStart: string; publishedAt: string; entries: RosterEntry[] }>("/api/staff-portal/roster"),
+  portalRoster: () => GET<{
+    weekStart: string; publishedAt: string; entries: RosterEntry[];
+    /** My shifts given up through approved leave (shown crossed out). */
+    leaveDays?: { id: string; date: string; shopId: string; start: number; end: number; reason: string | null; coverName: string | null }[];
+  }>("/api/staff-portal/roster"),
   portalReplacements: () => GET<{ requests: ReplacementRequest[] }>("/api/staff-portal/replacements"),
   respondReplacement: (id: string, action: "accept" | "decline") => PATCH<{ request: ReplacementRequest; entry?: RosterEntry }>(`/api/staff-portal/replacements/${id}`, { action }),
   portalAttendance: () => GET<{ records: { id: string; date: string; status: string; checkIn?: string; checkOut?: string }[] }>("/api/staff-portal/attendance"),
   clockIn: () => POST<{ record: { id: string; date: string; status: string; checkIn: string }; shiftStart: string | null }>("/api/staff-portal/attendance/clock-in"),
   clockOut: () => POST<{ record: { id: string; date: string; status: string; checkOut: string } }>("/api/staff-portal/attendance/clock-out"),
+  // staff shift swaps
+  swapTargets: () => GET<{ weekStart: string | null; targets: SwapTarget[] }>("/api/staff-portal/swap-targets"),
+  portalSwaps: () => GET<{ swaps: SwapRequest[] }>("/api/staff-portal/swaps"),
+  requestSwap: (myEntryId: string, theirEntryId: string, note?: string) =>
+    POST<{ swap: SwapRequest }>("/api/staff-portal/swaps", { myEntryId, theirEntryId, note }),
+  respondSwap: (id: string, action: "accept" | "decline" | "cancel") => PATCH<{ swap: SwapRequest }>(`/api/staff-portal/swaps/${id}`, { action }),
+  ownerSwaps: () => GET<{ swaps: SwapRequest[] }>("/api/swaps"),
+  decideSwap: (id: string, action: "approve" | "reject", force?: boolean) =>
+    POST<{ swap: SwapRequest }>(`/api/swaps/${id}/decide`, { action, force }),
   portalOffdays: () => GET<{ requests: OffDayRequest[] }>("/api/staff-portal/offdays"),
 };
 

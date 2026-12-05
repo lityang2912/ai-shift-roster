@@ -13,6 +13,7 @@
 // replaces saveSnapshot/loadSnapshot without touching routes or the frontend.
 
 import { randomUUID, scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
+import type { RemotePersistence } from "./pgPersist";
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { BusinessRules, OffDayRequest, RosterEntry, Warning } from "./types";
@@ -75,6 +76,30 @@ export interface ReplacementRequest {
   respondedAt?: string;
 }
 
+/**
+ * Staff-to-staff shift swap request. Flow: requester asks a colleague
+ * (pending_peer) -> colleague accepts (pending_owner) or declines -> owner
+ * approves (approved: the two shifts trade people, rule-checked) or rejects.
+ * The requester can cancel while it is still pending.
+ */
+export type SwapStatus = "pending_peer" | "pending_owner" | "approved" | "declined" | "rejected" | "cancelled";
+export interface SwapRequest {
+  id: string;
+  weekStart: string;
+  fromStaffId: string;
+  fromEntryId: string;
+  fromDate: string;
+  toStaffId: string;
+  toEntryId: string;
+  toDate: string;
+  note?: string;
+  status: SwapStatus;
+  createdAt: string;
+  peerRespondedAt?: string;
+  decidedAt?: string;
+  decisionNote?: string;
+}
+
 export type AttendanceStatus = "present" | "late" | "absent" | "on_leave";
 
 export interface AttendanceRecord {
@@ -102,7 +127,7 @@ export interface Notification {
   type:
     | "leave_requested" | "leave_approved" | "leave_denied" | "proof_added"
     | "replacement_requested" | "replacement_accepted" | "replacement_declined"
-    | "roster_published" | "info";
+    | "roster_published" | "swap_requested" | "swap_update" | "info";
   message: string;
   at: string;
   read: boolean;
@@ -120,6 +145,8 @@ export interface BusinessData {
   weekDrafts: Record<string, { entries: RosterEntry[]; warnings: unknown[]; seed: number }>;
   published: PublishedRoster[]; // newest last
   replacements: ReplacementRequest[];
+  /** Staff shift-swap requests (optional: older store.json files lack it). */
+  swapRequests?: SwapRequest[];
   attendance: AttendanceRecord[];
   notifications: Notification[];
   /** Per-business audit trail (spliced out of the chat module's global log on apply). */
@@ -127,6 +154,15 @@ export interface BusinessData {
 }
 
 // ── Password helpers (scrypt; never store plaintext) ─────────────────────────
+
+/**
+ * True once a week has been published. A published week is never re-planned
+ * by the engine again (no Regenerate, no engine re-run on approvals, no AI
+ * "generate roster"): from then on only swaps and replacements change it.
+ */
+export function isWeekPublished(b: BusinessData, weekStart: string): boolean {
+  return b.published.some((p) => p.weekStart === weekStart);
+}
 
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString("hex");
@@ -166,10 +202,52 @@ export class InMemoryStore {
     this.loadSnapshot();
   }
 
+  // ── Postgres persistence (DATABASE_URL, e.g. Neon) — replaces the JSON file ──
+  /** Set when the store lives in Postgres; routes also keep uploaded files there. */
+  remote: RemotePersistence | null = null;
+  private remoteSaving: Promise<void> | null = null;
+  private remoteDirty = false;
+
+  /** Use Postgres instead of data/store.json and load the saved state from it. */
+  async enableRemotePersistence(remote: RemotePersistence): Promise<void> {
+    this.remote = remote;
+    const json = await remote.loadSnapshot();
+    if (json) this.applySnapshot(json, "database");
+    else console.log("[store] database is empty — starting fresh");
+  }
+
+  /** Coalesced background upsert of the whole snapshot; retries while the DB is unreachable. */
+  private saveRemote(): void {
+    this.remoteDirty = true;
+    if (this.remoteSaving) return;
+    this.remoteSaving = (async () => {
+      while (this.remoteDirty) {
+        this.remoteDirty = false;
+        await Promise.resolve(); // let same-tick mutations land first
+        try {
+          await this.remote!.saveSnapshot(this.snapshot());
+        } catch (err) {
+          console.error("[store] failed to save to database (retrying):", err instanceof Error ? err.message : err);
+          this.remoteDirty = true;
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+    })().finally(() => { this.remoteSaving = null; });
+  }
+
+  /** Wait until every pending database save has finished (shutdown, tests). */
+  async flushRemote(): Promise<void> {
+    while (this.remoteSaving) await this.remoteSaving;
+  }
+
   private loadSnapshot(): void {
     if (!this.persistenceFile || !existsSync(this.persistenceFile)) return;
+    this.applySnapshot(readFileSync(this.persistenceFile, "utf8"), "store.json");
+  }
+
+  private applySnapshot(json: string, source: string): void {
     try {
-      const snap = JSON.parse(readFileSync(this.persistenceFile, "utf8")) as {
+      const snap = JSON.parse(json) as {
         businesses: BusinessData[]; users: User[]; sessions: Session[]; seq: number;
       };
       for (const u of snap.users ?? []) {
@@ -180,9 +258,9 @@ export class InMemoryStore {
       for (const b of snap.businesses ?? []) this.businesses.set(b.id, b);
       for (const s of snap.sessions ?? []) this.sessions.set(s.token, s);
       this.seq = snap.seq ?? 0;
-      console.log(`[store] restored ${snap.businesses?.length ?? 0} business(es), ${snap.users?.length ?? 0} user(s) from store.json`);
+      console.log(`[store] restored ${snap.businesses?.length ?? 0} business(es), ${snap.users?.length ?? 0} user(s) from ${source}`);
     } catch (err) {
-      console.error("[store] failed to load store.json — starting fresh:", err instanceof Error ? err.message : err);
+      console.error(`[store] failed to load ${source} — starting fresh:`, err instanceof Error ? err.message : err);
     }
   }
 
@@ -203,6 +281,7 @@ export class InMemoryStore {
    * flag so bursty mutations in one tick produce a single flush.
    */
   save(): void {
+    if (this.remote) { this.saveRemote(); return; }
     if (!this.persistenceFile || this.saving) {
       this.dirty = true;
       return;

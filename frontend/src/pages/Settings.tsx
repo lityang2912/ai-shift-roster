@@ -2,10 +2,11 @@
 // owner-configurable business policy from engine-enforced hard constraints.
 
 import { useCallback, useState } from "react";
-import { Save } from "lucide-react";
+import { KeyRound, Save } from "lucide-react";
+import { useAuth } from "../auth";
 import { api, type BusinessSettings } from "../api";
 import { Copy } from "lucide-react";
-import { Badge, Button, Card, ErrorState, Field, Input, Loading, Select, useAction, useEffectOnce } from "../ui";
+import { Badge, Button, Card, ErrorState, Field, Input, Loading, Select, useAction, useEffectOnce, useToast } from "../ui";
 
 const DEADLINE_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -104,6 +105,8 @@ export function SettingsPage() {
         </Card>
       )}
 
+      <AccountCard />
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Working-hour limits">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -152,5 +155,63 @@ export function SettingsPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+// Owner login: change username and/or password (current password required).
+function AccountCard() {
+  const { user, refresh } = useAuth();
+  const toast = useToast();
+  const [username, setUsername] = useState(user?.username ?? "");
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const nameChanged = username.trim() !== "" && username.trim() !== (user?.username ?? "");
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!nameChanged && !next) { setFormError("Enter a new username or a new password."); return; }
+    if (next && next.length < 8) { setFormError("New password must be at least 8 characters."); return; }
+    if (next !== confirm) { setFormError("The two new passwords don't match."); return; }
+    if (!current) { setFormError("Enter your current password to confirm."); return; }
+    setSaving(true);
+    try {
+      const r = await api.updateAccount({ currentPassword: current, username: nameChanged ? username.trim() : undefined, newPassword: next || undefined });
+      await refresh();
+      setUsername(r.user.username ?? username.trim());
+      setCurrent(""); setNext(""); setConfirm("");
+      toast("success", `Login updated${r.signedOutSessions > 0 ? ` — signed out ${r.signedOutSessions} other session${r.signedOutSessions > 1 ? "s" : ""}` : ""}`);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Update failed");
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Card title={<span className="flex items-center gap-2"><KeyRound size={14} /> Owner login</span>}>
+      <form onSubmit={submit} className="space-y-3">
+        <p className="text-xs text-slate-500">
+          You can log in with your username{user?.email ? <> or <strong>{user.email}</strong></> : null}. Changing the password signs out every other device using this account.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Username" hint="3-40 letters, digits, . _ -">
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" maxLength={40} />
+          </Field>
+          <Field label="Current password" hint="Required to save any change">
+            <Input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" />
+          </Field>
+          <Field label="New password" hint="Leave blank to keep it · min 8 characters">
+            <Input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" />
+          </Field>
+          <Field label="Confirm new password">
+            <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
+          </Field>
+        </div>
+        {formError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{formError}</p>}
+        <Button type="submit" loading={saving} disabled={saving}><Save size={14} /> Update login</Button>
+      </form>
+    </Card>
   );
 }

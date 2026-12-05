@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import path from "node:path";
+import { stopServer } from "./stopServer";
 
 const PORT = 4960 + Math.floor(Math.random() * 40);
 const BASE = `http://localhost:${PORT}`;
@@ -35,9 +36,7 @@ beforeAll(async () => {
 }, 40000);
 
 afterAll(() => {
-  if (process.platform === "win32" && server?.pid) {
-    spawn("taskkill", ["/PID", String(server.pid), "/T", "/F"], { stdio: "ignore" });
-  } else server?.kill();
+  stopServer(server);
 });
 
 describe("candidates endpoint (ported from Lityang's serve.ts)", () => {
@@ -49,6 +48,13 @@ describe("candidates endpoint (ported from Lityang's serve.ts)", () => {
     });
     if (reg.status !== 200) throw new Error(`demo login failed: ${reg.status} ${JSON.stringify(reg.body)}`);
     token = reg.body.token;
+    // Off days only shape the roster once the OWNER approves them, so approve
+    // the seeded demo requests (siti/kumar 12-12, mei 12-13) before generating —
+    // the same starting roster these tests were written against.
+    const seeded = await api("GET", "/api/offdays", { token });
+    for (const r of seeded.body.requests.filter((x: any) => x.status === "requested")) {
+      await api("PATCH", `/api/offdays/${r.id}`, { token, body: { status: "given" } });
+    }
     await api("POST", "/api/roster/generate", { token });
   });
 

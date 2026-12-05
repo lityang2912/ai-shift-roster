@@ -3,7 +3,7 @@
 
 import { useCallback, useState } from "react";
 import { ClipboardList, Eye, KeyRound, Plus, Search, UserMinus, UserPlus } from "lucide-react";
-import { api, friendlyError, type Branch, type OffDayRequest, type PortalAccount, type Staff } from "../api";
+import { api, friendlyError, REQUEST_KIND_LABEL, requestKind, type Branch, type OffDayRequest, type PortalAccount, type Staff } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field, hhmm, Input,
   Loading, Modal, Select, useAction, useEffectOnce, useToast,
@@ -39,6 +39,16 @@ export function StaffPage() {
       toast("success", res.allocated
         ? `Leave approved — ${coverName} covers ${r.date}. The roster now shows both.`
         : `Engine could not fully honour ${r.date} (see roster warnings)`);
+    } catch (e) {
+      toast("error", friendlyError(e));
+    } finally { setReplaceBusy(false); }
+  };
+  const doReject = async (r: OffDayRequest) => {
+    setReplaceBusy(true);
+    try {
+      await api.patchOffday(r.id, { status: "not_given" });
+      await load();
+      toast("success", `${REQUEST_KIND_LABEL[requestKind(r)]} on ${r.date} rejected`);
     } catch (e) {
       toast("error", friendlyError(e));
     } finally { setReplaceBusy(false); }
@@ -176,13 +186,14 @@ export function StaffPage() {
       <Modal open={leaveDetail !== null} title={leaveDetail ? `${leaveDetail.name} — leave records` : ""} onClose={() => { setLeaveDetail(null); setReplaceFor(null); }} wide>
         {leaveDetail && (() => {
           const records = offdays.filter((r) => r.staffId === leaveDetail.id);
-          if (records.length === 0) return <EmptyState title="No leave records" hint="This staff member has not applied for any off days or leave." />;
+          if (records.length === 0) return <EmptyState title="No requests" hint="This staff member has not requested any off days or leave." />;
           return (
             <div className="space-y-2">
               {records.map((r) => (
                 <div key={r.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
+                      <Badge className="mr-2" tone={requestKind(r) === "leave" ? "red" : "navy"}>{REQUEST_KIND_LABEL[requestKind(r)]}</Badge>
                       <span className="font-medium text-navy-800">{dayName(r.date)} {r.date.slice(5)}</span>
                       {r.reason && <Badge className="ml-2" tone="navy">{r.reason}</Badge>}
                       {r.note && <span className="ml-2 text-xs italic text-slate-400">"{r.note}"</span>}
@@ -190,9 +201,14 @@ export function StaffPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       {r.status === "requested" ? (
-                        <Button variant="success" onClick={() => setReplaceFor(r)}>Approve → choose replacement</Button>
+                        <>
+                          <Button variant="success" onClick={() => setReplaceFor(r)}>Approve → choose replacement</Button>
+                          <Button variant="danger" onClick={() => doReject(r)} loading={replaceBusy}>Reject</Button>
+                        </>
                       ) : (
-                        <Badge tone={r.status === "given" ? "green" : r.status === "not_given" ? "red" : "grey"}>{r.status}</Badge>
+                        <Badge tone={r.status === "given" ? "green" : r.status === "not_given" ? "red" : "grey"}>
+                          {r.status === "given" ? "approved" : r.status === "not_given" ? "rejected" : r.status}
+                        </Badge>
                       )}
                     </div>
                   </div>

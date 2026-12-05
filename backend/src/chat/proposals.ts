@@ -987,7 +987,8 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
       shops: state.shops,
       shiftTemplates: state.shiftTemplates,
       staff: state.staff,
-      offDayRequests: state.offDayRequests,
+      // Only owner-approved off days/leave shape a regenerated roster.
+      offDayRequests: state.offDayRequests.filter((r) => r.status === "given"),
       pinnedEntries: state.entries.filter((e) => e.pinned),
       seed: state.seed + 1,
     });

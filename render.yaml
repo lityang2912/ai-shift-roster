@@ -1,0 +1,34 @@
+# Render Blueprint: one public web service = backend API + built frontend.
+# Render → New → Blueprint → pick this repo. Every push to main (below)
+# redeploys automatically.
+#
+# The AI key is ONE shared server-side secret (everyone with the link uses it;
+# no visitor ever sees it). Set ILMU_API_KEY in Render → shiftcover →
+# Environment; Render asks for it on first deploy (sync: false = not in git).
+#
+# Data: the free plan wipes the disk on every deploy/restart/sleep. Set
+# DATABASE_URL (a free Neon Postgres connection string) in Render → shiftcover
+# → Environment and all data + uploaded leave proofs are kept in that
+# database instead. Without it, data resets to the demo business each time.
+services:
+  - type: web
+    name: shiftcover
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: cd frontend && npm ci && npm run build && cd ../backend && npm ci
+    startCommand: cd backend && npx tsx server.ts
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SEED_DEMO_BUSINESS
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: ILMU_API_KEY
+        sync: false
+      - key: ILMU_BASE_URL
+        value: https://api.ilmu.ai/v1
+      - key: ILMU_MODEL
+        value: ilmu-glm-5.3-flash

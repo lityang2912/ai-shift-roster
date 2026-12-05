@@ -13,7 +13,9 @@
 // ILMU_API_KEY stays in backend/.env and is never returned by any endpoint.
 
 import { createServer } from "node:http";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // Same lightweight .env loader as chatServer.ts (.env wins over inherited env).
 (function loadEnv() {
@@ -27,7 +29,7 @@ import { readFileSync, existsSync } from "node:fs";
 
 import { InMemoryStore } from "./src/store";
 import { ApiError, sendJson, readBody, requireAuth } from "./src/api";
-import { allRoutes, type RouteDef } from "./src/routes";
+import { allRoutes, reconcileLeaveMarkers, type RouteDef } from "./src/routes";
 import { chatRoutes } from "./src/chatRoutes";
 import type { ApiContext } from "./src/api";
 
@@ -37,7 +39,32 @@ const store = new InMemoryStore();
 // incl. attachments metadata, AI proposals/audit) so a restart restores
 // everything. data/ is gitignored. Tests override the location via DB_PATH so
 // they never see (or clobber) the developer's live data.
-store.enablePersistence(process.env.DB_PATH ?? "data");
+// Live deploy: DATABASE_URL (e.g. Neon Postgres) keeps data across deploys and
+// sleeps on free hosts whose disk is wiped. Without it, data/store.json.
+if (process.env.DATABASE_URL) {
+  const { connectPostgres } = await import("./src/pgPersist");
+  await store.enableRemotePersistence(await connectPostgres(process.env.DATABASE_URL));
+  // Render stops the old instance with SIGTERM on each deploy: finish pending saves first.
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      setTimeout(() => process.exit(0), 8000).unref();
+      void store.flushRemote().finally(() => process.exit(0));
+    });
+  }
+} else {
+  store.enablePersistence(process.env.DB_PATH ?? "data");
+}
+
+// One-off repair of leave approved under the old flow: bring the published
+// "on leave" markers into the owner's drafts (idempotent; no-op once fixed).
+{
+  let repaired = 0;
+  for (const b of store.businesses.values()) repaired += reconcileLeaveMarkers(b);
+  if (repaired > 0) {
+    store.save();
+    console.log(`  leave markers: repaired ${repaired} draft slot(s) from published rosters`);
+  }
+}
 
 // SEED_DEMO_BUSINESS=1 bootstraps a demo owner + demo business with sample
 // data at startup (for tests/evaluation). Replaces the removed self-service
@@ -72,8 +99,43 @@ function extractIds(pattern: RegExp, pathname: string): string[] {
   return match ? match.slice(1) : [];
 }
 
+// Production: serve the built frontend (frontend/dist) from this same server,
+// so the public link is ONE service: the page and /api share an origin and
+// the AI key stays here, server-side. Skipped when dist/ is absent (dev uses
+// Vite on :5173 with its /api proxy). FRONTEND_DIST overrides the location.
+const FRONTEND_DIST = resolve(process.env.FRONTEND_DIST ?? fileURLToPath(new URL("../frontend/dist", import.meta.url)));
+const hasFrontend = existsSync(join(FRONTEND_DIST, "index.html"));
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".ico": "image/x-icon", ".webp": "image/webp", ".woff": "font/woff", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
+};
+
+/** Serve a frontend file, or index.html for client-side routes. False = not handled. */
+function serveFrontend(pathname: string, res: import("node:http").ServerResponse, headOnly: boolean): boolean {
+  if (!hasFrontend) return false;
+  let file = resolve(FRONTEND_DIST, "." + decodeURIComponent(pathname));
+  if (file !== FRONTEND_DIST && !file.startsWith(FRONTEND_DIST + sep)) return false; // no ../ escapes
+  const isFile = existsSync(file) && statSync(file).isFile();
+  if (!isFile) {
+    if (extname(pathname)) return false; // a missing asset is a real 404
+    file = join(FRONTEND_DIST, "index.html"); // SPA route like /roster or /portal
+  }
+  const hashed = file.includes(sep + "assets" + sep);
+  res.writeHead(200, {
+    "Content-Type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
+    "Cache-Control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
+  });
+  res.end(headOnly ? undefined : readFileSync(file));
+  return true;
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
+
+  if ((req.method === "GET" || req.method === "HEAD") && !url.pathname.startsWith("/api/") && url.pathname !== "/api") {
+    try { if (serveFrontend(url.pathname, res, req.method === "HEAD")) return; } catch { /* fall through to 404 */ }
+  }
 
   if (req.method === "OPTIONS") {
     sendJson(res, 204, {});
@@ -121,5 +183,6 @@ server.listen(PORT, () => {
   console.log(`  scheduling  : /api/roster/*, /api/staff, /api/branches, /api/shift-templates, /api/settings`);
   console.log(`  workflow    : /api/offdays, /api/replacements, /api/staff-portal/*, /api/attendance, /api/notifications`);
   console.log(`  AI chat     : /api/chat/* (owner-only, shared roster state)`);
-  console.log(`  NOTE: state mirrored to data/store.json (atomic write, reloaded on start); ILMU key stays server-side.`);
+  console.log(`  frontend    : ${hasFrontend ? `serving ${FRONTEND_DIST}` : "not built (dev: use Vite on :5173)"}`);
+  console.log(`  storage     : ${store.remote ? "Postgres (DATABASE_URL)" : "data/store.json"} — reloaded on start; ILMU key stays server-side.`);
 });
