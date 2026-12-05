@@ -4,10 +4,10 @@
 
 import { useCallback, useState } from "react";
 import { Ban, CalendarX2, Eye, Paperclip, RefreshCw, RotateCcw, Send, Users, X } from "lucide-react";
-import { api, REQUEST_KIND_LABEL, requestKind, type LeaveAttachment, type OffDayRequest, type ReplacementRequest, type Staff } from "../api";
+import { api, REQUEST_KIND_LABEL, requestKind, type CoverOptions, type LeaveAttachment, type OffDayRequest, type ReplacementRequest, type Staff } from "../api";
 import {
   Badge, Button, Card, ConfirmDialog, dayName, EmptyState, ErrorState, Field, Loading,
-  Modal, Select, useAction, useEffectOnce, useToast,
+  hhmm, Modal, Select, useAction, useEffectOnce, useToast,
 } from "../ui";
 
 export function LeavePage() {
@@ -101,6 +101,43 @@ export function LeavePage() {
     if (ok) await load();
   };
 
+  // Approve + pick cover in ONE step: load the staff member's shift(s) that day
+  // with ranked suggestions; the owner picks a staff member or covers himself.
+  const [approveTarget, setApproveTarget] = useState<{ req: OffDayRequest; options: CoverOptions } | null>(null);
+  const [picks, setPicks] = useState<Record<string, string>>({});
+  const [approveError, setApproveError] = useState("");
+  const openApprove = async (req: OffDayRequest) => {
+    setAllocatingId(req.id);
+    try {
+      const options = await api.coverOptions(req.id);
+      if (!options.keepsRoster || options.slots.length === 0) {
+        // Nothing to cover (no shift that day, or the engine re-plans the week).
+        setAllocatingId(null);
+        await allocate(req);
+        return;
+      }
+      setPicks(Object.fromEntries(options.slots.map((s) => [s.entryId, s.candidates[0]?.staffId ?? "owner"])));
+      setApproveError("");
+      setApproveTarget({ req, options });
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : "Could not load cover suggestions");
+    } finally { setAllocatingId(null); }
+  };
+  const confirmApprove = async () => {
+    if (!approveTarget) return;
+    setBusy(true);
+    setApproveError("");
+    try {
+      await api.allocateOffday(approveTarget.req.id, picks);
+      const names = approveTarget.options.slots.map((s) => picks[s.entryId] === "owner" ? "you" : s.candidates.find((c) => c.staffId === picks[s.entryId])?.name ?? staffName(picks[s.entryId]!));
+      toast("success", `${REQUEST_KIND_LABEL[requestKind(approveTarget.req)]} on ${approveTarget.req.date} approved — ${[...new Set(names)].join(", ")} cover${names.length === 1 && names[0] !== "you" ? "s" : ""} the shift`);
+      setApproveTarget(null);
+      await load();
+    } catch (e) {
+      setApproveError(e instanceof Error ? e.message : "Approval failed");
+    } finally { setBusy(false); }
+  };
+
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const reject = async (req: OffDayRequest) => {
     setRejectingId(req.id);
@@ -116,15 +153,21 @@ export function LeavePage() {
   const allocateAll = async () => {
     setBusy(true);
     const pending = offdays.filter((r) => r.status === "requested");
-    let given = 0, refused = 0;
+    let given = 0, refused = 0, needCover = 0;
     for (const r of pending) {
+      // Requests that open a shift need the owner to pick the cover: skip them here.
+      const opts = await api.coverOptions(r.id).catch(() => null);
+      if (opts && opts.keepsRoster && opts.slots.length > 0) { needCover++; continue; }
       const res = await api.allocateOffday(r.id).catch(() => null);
       if (res?.allocated) given++; else refused++;
     }
     await load();
     setBusy(false);
     setAllocAllOpen(false);
-    toast("success", `Approved ${given}; ${refused} could not be approved (alternatives suggested)`);
+    const parts = [`Approved ${given}`];
+    if (refused) parts.push(`${refused} could not be approved (alternatives suggested)`);
+    if (needCover) parts.push(`${needCover} need you to pick a cover — use Approve on each`);
+    toast("success", parts.join("; "));
   };
 
   const cancel = async () => {
@@ -196,7 +239,7 @@ export function LeavePage() {
                   )}
                   {r.status === "requested" && (
                     <>
-                      <Button onClick={() => allocate(r)} loading={allocatingId === r.id} variant="success">
+                      <Button onClick={() => void openApprove(r)} loading={allocatingId === r.id} variant="success">
                         <Send size={12} /> Approve
                       </Button>
                       <Button onClick={() => reject(r)} loading={rejectingId === r.id} variant="danger">
@@ -263,11 +306,54 @@ export function LeavePage() {
         confirmLabel="Cancel request" tone="danger" onConfirm={cancel} onCancel={() => setCancelTarget(null)} />
 
       {/* Approve All confirm — the engine re-runs the whole week, so unlocked shifts may move */}
+      {/* Approve + choose cover in one step */}
+      <Modal open={approveTarget !== null} onClose={() => setApproveTarget(null)}
+        title={approveTarget ? `Approve ${REQUEST_KIND_LABEL[requestKind(approveTarget.req)].toLowerCase()} — ${staffName(approveTarget.req.staffId)}, ${dayName(approveTarget.req.date)} ${approveTarget.req.date}` : ""}>
+        {approveTarget && (
+          <div className="space-y-3 text-sm">
+            <p className="text-xs text-slate-500">
+              Choose who covers {approveTarget.options.slots.length > 1 ? "each shift" : "the shift"}. Suggestions are ranked by fairness and pass the roster rules.
+              Approving and assigning happen together, and the roster updates straight away.
+            </p>
+            {approveTarget.options.slots.map((slot) => {
+              const choices = [
+                ...slot.candidates.map((c, i) => ({ id: c.staffId, label: c.name, hint: i === 0 ? "best fit" : "" })),
+                { id: "owner", label: "I'll cover it myself", hint: "owner" },
+              ];
+              return (
+                <div key={slot.entryId} className="rounded-lg border border-slate-200 p-2.5">
+                  <p className="mb-1.5 text-xs font-semibold text-navy-700">
+                    {slot.shopName} · {slot.templateName} · {hhmm(slot.start)}–{hhmm(slot.end)}
+                  </p>
+                  {slot.candidates.length === 0 && <p className="mb-1 text-xs text-amber-700">No staff can take this shift without breaking a rule.</p>}
+                  <div className="space-y-1">
+                    {choices.map((o) => (
+                      <label key={o.id}
+                        className={`flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-xs ${picks[slot.entryId] === o.id ? "border-navy-400 bg-navy-50" : "border-slate-200 hover:bg-slate-50"}`}>
+                        <input type="radio" name={`cover-${slot.entryId}`} checked={picks[slot.entryId] === o.id}
+                          onChange={() => setPicks((p) => ({ ...p, [slot.entryId]: o.id }))} />
+                        <span className="font-medium text-navy-800">{o.label}</span>
+                        {o.hint && <Badge tone={o.id === "owner" ? "navy" : "green"}>{o.hint}</Badge>}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {approveError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">{approveError}</p>}
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setApproveTarget(null)} disabled={busy}>Cancel</Button>
+              <Button variant="success" loading={busy} onClick={() => void confirmApprove()}><Send size={12} /> Approve &amp; assign cover</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <ConfirmDialog open={allocAllOpen} busy={busy} title="Approve all pending requests?"
         message={
           <div className="space-y-1.5">
             <p>Approve <strong>{requested.length}</strong> pending off-day/leave request(s).</p>
-            <p className="text-xs">Leave, and any request in an already <strong>published</strong> week, only opens that staff's shift and arranges cover (day swap or replacement) — the rest of the roster stays as it is.</p>
+            <p className="text-xs">Requests that open a shift (leave, or anything in a <strong>published</strong> week) are skipped here: approve those one by one so you can pick who covers.</p>
             <p className="text-xs">⚠️ Off days in a week that is <strong>not yet published</strong> re-run the scheduling engine: unpinned shifts may be rearranged; pinned shifts are kept. Shortfalls are reported with alternative dates.</p>
           </div>
         }

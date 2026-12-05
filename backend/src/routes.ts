@@ -12,6 +12,7 @@ import { createRosterState, rescanWarnings, findEntry, type RosterState } from "
 import { generateRoster } from "./index";
 import { rankReplacements } from "./chat/proposals";
 import { buildContext, checkAssignment } from "./rules";
+import { scoreCandidate } from "./fairness";
 import { whatsappRoster } from "./chat/whatsapp";
 import { addDays, datesOfWeek, isoDate, minutesToHHMM, mondayOf, weekdayOf } from "./time";
 import type { OffDayRequest, OffDayRequestKind, Shop, ShiftTemplate, Staff } from "./types";
@@ -1038,6 +1039,10 @@ export const routes: RouteDef[] = [
       // screen: do all the work on THAT week (its saved draft, else its
       // published copy) and put the loaded week back afterwards.
       return withRosterWeek(b, mondayOf(req.date), () => {
+        const keepRosterEarly = req.kind === "leave" || isWeekPublished(b, b.roster.weekStart);
+        // Owner chose the cover while approving (Leave page: approve + pick in
+        // one step). Validate everything BEFORE changing anything.
+        const chosenCovers = keepRosterEarly ? parseChosenCovers(b, req, body) : null;
 
         // LEAVE (staff applied on a specific shift): approval never reshuffles the
         // week. Only the leaver's own shifts on that date open up, then cover is
@@ -1108,6 +1113,11 @@ export const routes: RouteDef[] = [
         const openSlots = b.roster.entries.filter(
           (e) => e.staffId === "unassigned" && e.date === req.date && e.leaveByStaffId === req.staffId,
         );
+
+        if (chosenCovers) {
+          const result = applyChosenCovers(b, ctx, req, openSlots, chosenCovers);
+          return { allocated: true, request: req, warnings: b.roster.warnings, autoAssigned: null, swappedWith: null, covers: result };
+        }
 
         // ── Advance-leave DAY SWAP (≥3 days ahead) ──
         // The leaver swaps work days with a colleague: the colleague works the
@@ -1350,6 +1360,87 @@ function withRosterWeek<T>(b: BusinessData, weekStart: string, fn: () => T): T {
   }
 }
 
+/** The leaver's own shifts on the request date (before approval opens them). */
+function leaverSlots(b: BusinessData, req: OffDayRequest): RosterEntryLike[] {
+  return b.roster.entries.filter((e) => e.staffId === req.staffId && e.date === req.date);
+}
+
+/**
+ * Body `covers: { [entryId]: staffId | "owner" }` sent with an approval. Every
+ * shift the leaver has that day must get a choice; each staff pick must pass
+ * the hard rules with the leaver taken off those shifts. Throws (nothing
+ * changed yet) when invalid; null when the body has no covers.
+ */
+function parseChosenCovers(b: BusinessData, req: OffDayRequest, body: any): Map<string, string> | null {
+  const raw = body?.covers;
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new ApiError(422, "covers must be an object { entryId: staffId | \"owner\" }");
+  const slots = leaverSlots(b, req);
+  const picks = new Map<string, string>();
+  for (const slot of slots) {
+    const v = raw[slot.id];
+    if (typeof v !== "string" || v.trim() === "") throw new ApiError(422, `Choose who covers the ${minutesToHHMM(slot.start)}–${minutesToHHMM(slot.end)} shift on ${slot.date}`);
+    picks.set(slot.id, v.trim());
+  }
+  // Rule-check staff picks against the roster with the leaver off these shifts.
+  const ruleCtx = buildContext(b.roster.business, b.roster.shops, b.roster.staff, b.roster.offDayRequests);
+  const working = b.roster.entries.map((e) => slots.some((s) => s.id === e.id) ? { ...e, staffId: "unassigned" } : e);
+  for (const slot of slots) {
+    const pick = picks.get(slot.id)!;
+    if (pick.toLowerCase() === "owner") { picks.set(slot.id, "owner"); continue; }
+    const staff = b.roster.staff.find((s) => s.id === pick && s.active && !s.removedAt);
+    if (!staff || pick === req.staffId) throw new ApiError(422, "Pick an active staff member other than the one on leave, or \"owner\"");
+    const rest = working.filter((e) => e.id !== slot.id);
+    const codes = checkAssignment(ruleCtx, rest, pick, slot.date, slot.shopId, { start: slot.start, end: slot.end, breakStart: slot.breakStart, breakEnd: slot.breakEnd });
+    if (codes.length > 0) throw new ApiError(409, `${staff.name} can't cover this shift (${codes.join(", ")}) — pick someone else`, { violations: codes });
+    const w = working.find((e) => e.id === slot.id)!;
+    w.staffId = pick; // later slots on the same day see this pick
+  }
+  return picks;
+}
+
+/** Apply the owner's chosen covers to the just-opened slots (draft + published copy). */
+function applyChosenCovers(b: BusinessData, ctx: ApiContext, req: OffDayRequest, openSlots: RosterEntryLike[], picks: Map<string, string>) {
+  const leaverName = requireStaffRecord(b, req.staffId).name;
+  const leaveLabel = `🔄 ${leaverName} on leave (${req.reason ?? "unspecified"})`;
+  const out: { entryId: string; cover: string }[] = [];
+  for (const slot of openSlots) {
+    const pick = picks.get(slot.id);
+    if (!pick) continue;
+    if (pick === "owner") {
+      req.cover = "Owner";
+      slot.changeNote = `${leaveLabel} → Owner covers`;
+      out.push({ entryId: slot.id, cover: "Owner" });
+      continue;
+    }
+    const cover = requireStaffRecord(b, pick);
+    slot.staffId = pick;
+    slot.status = "replacement";
+    slot.changeNote = `${leaveLabel} → ${cover.name} covers`;
+    out.push({ entryId: slot.id, cover: cover.name });
+    const uid = [...ctx.store.users.values()].find((u) => u.businessId === b.id && u.staffId === pick)?.id ?? null;
+    ctx.store.notify(b, {
+      userId: uid, staffId: pick, type: "replacement_requested",
+      message: `You cover ${slot.date} ${minutesToHHMM(slot.start)}–${minutesToHHMM(slot.end)} (${slot.shopId}) because ${leaverName} is on leave.`,
+    });
+  }
+  // Staff see it without a re-publish: patch the week's published copy too.
+  const pub = [...b.published].reverse().find((p) => p.weekStart === mondayOf(req.date));
+  if (pub) {
+    const byId = new Map(openSlots.map((s) => [s.id, s]));
+    pub.entries = pub.entries.map((e) => byId.has(e.id) ? { ...byId.get(e.id)! } : e);
+  }
+  b.roster.warnings = rescanWarnings(b.roster);
+  const names = [...new Set(out.map((o) => o.cover))];
+  const leaverUid = [...ctx.store.users.values()].find((u) => u.businessId === b.id && u.staffId === req.staffId)?.id ?? null;
+  ctx.store.notify(b, {
+    userId: leaverUid, staffId: req.staffId, type: "leave_approved",
+    message: `Your leave on ${req.date} is approved${names.length ? ` — ${names.join(", ")} covers your shift` : ""}.`,
+  });
+  pushAudit(b, `Leave ${req.date} approved: ${leaverName} → ${names.join(", ") || "no shift"}`, ctx, { entries: b.roster.entries });
+  return out;
+}
+
 /**
  * Advance-leave day swap: find a colleague's regular shift (on a later day
  * than today, not pinned) to trade with the leaver's vacated `slot`. The
@@ -1429,6 +1520,42 @@ function leaveRequestForSlot(b: BusinessData, slot: RosterEntryLike): OffDayRequ
 
 /** Replacement request routes (staff accept/decline) — appended below. */
 export const replacementRoutes: RouteDef[] = [
+  {
+    // Before approving: the leaver's shift(s) that day with fairness-ranked,
+    // rule-checked staff who could cover each one (owner picks, or covers himself).
+    method: "GET", pattern: /^\/api\/offdays\/([^/]+)\/cover-options$/, roles: "owner", handler: (ctx, _body, _p, ids) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      const req = b.roster.offDayRequests.find((r) => r.id === ids[0]);
+      if (!req) throw new ApiError(404, "Off-day request not found");
+      return withRosterWeek(b, mondayOf(req.date), () => {
+        const slots = leaverSlots(b, req);
+        const ruleCtx = buildContext(b.roster.business, b.roster.shops, b.roster.staff, b.roster.offDayRequests);
+        const working = b.roster.entries.map((e) => slots.some((s) => s.id === e.id) ? { ...e, staffId: "unassigned" } : e);
+        const out = slots.map((slot) => {
+          const template = b.roster.shiftTemplates.find((t) => t.id === slot.shiftTemplateId);
+          const rest = working.filter((e) => e.id !== slot.id);
+          // Only staff who pass every hard rule, fairest (lowest score) first.
+          const ranked = b.roster.staff
+            .filter((s) => s.active && !s.removedAt && s.id !== "unassigned" && s.id !== req.staffId && s.allowedShopIds.includes(slot.shopId))
+            .filter((s) => checkAssignment(ruleCtx, rest, s.id, slot.date, slot.shopId, { start: slot.start, end: slot.end, breakStart: slot.breakStart, breakEnd: slot.breakEnd }).length === 0)
+            .map((s) => ({
+              s,
+              score: template
+                ? scoreCandidate(s, slot.shopId, template, slot.date, { currentWeek: rest, previousWeek: [], staffById: ruleCtx.staffById }, s.maxHoursPerWeek ?? b.roster.business.maxHoursPerWeek)
+                : 0,
+            }))
+            .sort((x, y) => x.score - y.score);
+          return {
+            entryId: slot.id, date: slot.date, start: slot.start, end: slot.end,
+            shopId: slot.shopId, shopName: b.roster.shops.find((s) => s.id === slot.shopId)?.name ?? slot.shopId,
+            templateName: template?.name ?? "",
+            candidates: ranked.slice(0, 8).map(({ s }) => ({ staffId: s.id, name: s.name })),
+          };
+        });
+        return { requestId: req.id, date: req.date, keepsRoster: req.kind === "leave" || isWeekPublished(b, b.roster.weekStart), slots: out };
+      });
+    },
+  },
   // ── Day-swap suggestions for a leave slot (owner picks one) ──
   {
     method: "GET", pattern: /^\/api\/roster\/draft\/entries\/([^/]+)\/swap-options$/, roles: "owner", handler: (ctx, _body, _p, ids) => {

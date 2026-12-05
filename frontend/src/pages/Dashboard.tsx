@@ -43,8 +43,8 @@ export function DashboardPage() {
     { label: "Scheduled today", value: t.scheduledToday, icon: CalendarPlus, to: "/roster", tone: "green" as const },
     { label: "Open slots", value: t.openSlots, icon: AlertTriangle, to: "/roster", tone: t.openSlots > 0 ? ("amber" as const) : ("grey" as const) },
     { label: "Shortages", value: t.shortages, icon: AlertTriangle, to: "/roster", tone: t.shortages > 0 ? ("red" as const) : ("green" as const) },
-    { label: "Pending leave", value: t.pendingLeave, icon: ClipboardList, to: "/roster", tone: t.pendingLeave > 0 ? ("amber" as const) : ("grey" as const) },
-    { label: "Pending replacements", value: t.pendingReplacements, icon: ClipboardList, to: "/roster", tone: t.pendingReplacements > 0 ? ("amber" as const) : ("grey" as const) },
+    { label: "Pending leave", value: t.pendingLeave, icon: ClipboardList, to: "/leave", tone: t.pendingLeave > 0 ? ("amber" as const) : ("grey" as const) },
+    { label: "Pending replacements", value: t.pendingReplacements, icon: ClipboardList, to: "/leave", tone: t.pendingReplacements > 0 ? ("amber" as const) : ("grey" as const) },
   ];
 
   return (

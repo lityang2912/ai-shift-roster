@@ -112,6 +112,13 @@ export interface SwapRequest {
 }
 export interface SwapTarget extends SwapShift { id: string; staffId: string; staffName: string }
 
+export interface CoverOptions {
+  requestId: string; date: string;
+  /** False = an off day in an unpublished week: the engine re-plans, no cover pick needed. */
+  keepsRoster: boolean;
+  slots: { entryId: string; date: string; start: number; end: number; shopId: string; shopName: string; templateName: string; candidates: { staffId: string; name: string }[] }[];
+}
+
 export interface ReplacementRequest {
   id: string;
   entryId: string;
@@ -360,7 +367,11 @@ export const api = {
 
   // off-days
   offdays: () => GET<{ requests: OffDayRequest[] }>("/api/offdays"),
-  allocateOffday: (id: string) => POST<{ allocated: boolean; request: OffDayRequest; warnings: Warning[] }>(`/api/offdays/${id}/allocate`),
+  /** Approve a request. `covers` (entryId → staffId | "owner") assigns cover in the same step. */
+  allocateOffday: (id: string, covers?: Record<string, string>) =>
+    POST<{ allocated: boolean; request: OffDayRequest; warnings: Warning[] }>(`/api/offdays/${id}/allocate`, covers ? { covers } : undefined),
+  /** Before approving: the staff member's shift(s) that day + ranked staff who could cover each. */
+  coverOptions: (id: string) => GET<CoverOptions>(`/api/offdays/${id}/cover-options`),
   patchOffday: (id: string, b: { cover?: string; status?: string }) => PATCH<{ request: OffDayRequest }>(`/api/offdays/${id}`, b),
   // Staff: request an off day (F9, optional reason category) then attach proof files.
   requestOffday: (date: string, opts: { kind?: RequestKind; note?: string; reason?: LeaveReason } = {}) =>
