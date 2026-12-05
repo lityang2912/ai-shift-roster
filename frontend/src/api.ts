@@ -205,6 +205,8 @@ export interface DashboardData {
   shortages: Warning[];
   pendingLeave: OffDayRequest[];
   upcoming: { entryId: string; date: string; start: number; end: number; staffName: string; branchName: string; templateName: string }[];
+  /** Upcoming shifts the owner must work: open slots, or leave the owner chose to cover. */
+  ownerCover?: { entryId: string; date: string; start: number; end: number; branchName: string; templateName: string; reason: string; ownerChosen: boolean }[];
 }
 
 export interface DraftRoster {

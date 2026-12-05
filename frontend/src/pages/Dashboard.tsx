@@ -99,20 +99,26 @@ export function DashboardPage() {
           )}
         </Card>
 
-        <Card title="Upcoming shifts" actions={<Link to="/roster" className="text-xs font-medium text-navy-600 hover:underline">View roster</Link>}>
-          {data.upcoming.length === 0 ? (
-            <EmptyState title="No upcoming shifts" hint="Generate the weekly roster to populate the schedule." />
+        {/* Shifts the owner has to work: open slots nobody covers, or leave the owner took on. */}
+        <Card title="Shifts you need to cover" actions={<Link to="/roster" className="text-xs font-medium text-navy-600 hover:underline">View roster</Link>}>
+          {(data.ownerCover ?? []).length === 0 ? (
+            <EmptyState title="Nothing to cover 🎉" hint="Every upcoming shift has staff assigned. Open slots (e.g. leave with no replacement) will show here." />
           ) : (
-            <table aria-label="Upcoming shifts" className="w-full text-sm">
-              <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Day</th><th>Staff</th><th>Branch</th><th>Shift</th><th>Time</th></tr></thead>
+            <table aria-label="Shifts you need to cover" className="w-full text-sm">
+              <thead><tr className="text-left text-[11px] uppercase text-slate-400"><th className="pb-1">Date</th><th>Branch</th><th>Shift</th><th>Time</th><th>Why</th></tr></thead>
               <tbody>
-                {data.upcoming.map((s) => (
+                {data.ownerCover!.map((s) => (
                   <tr key={s.entryId} className="border-t border-slate-100">
                     <td className="py-1.5 font-medium text-navy-700">{dayName(s.date)} {s.date.slice(5)}</td>
-                    <td>{s.staffName}</td>
                     <td>{s.branchName}</td>
                     <td>{s.templateName}</td>
                     <td className="text-slate-500">{hhmm(s.start)}–{hhmm(s.end)}</td>
+                    <td className="text-xs">
+                      {s.reason}
+                      {s.ownerChosen
+                        ? <span className="ml-1.5 rounded bg-navy-50 px-1 text-[10px] font-semibold text-navy-700">you chose to cover</span>
+                        : <span className="ml-1.5 rounded bg-red-50 px-1 text-[10px] font-semibold text-red-600">no cover yet</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

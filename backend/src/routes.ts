@@ -1937,6 +1937,29 @@ export const replacementRoutes: RouteDef[] = [
         .filter((e) => e.date >= today && e.staffId !== "unassigned")
         .sort((a, x) => a.date.localeCompare(x.date) || a.start - x.start)
         .slice(0, 8);
+      // Shifts the OWNER has to work: upcoming slots nobody covers (e.g. leave
+      // with no replacement found) or where the owner chose "Owner" as cover.
+      // Looks across every saved week, not just the one loaded on screen.
+      const weeks = new Map<string, RosterEntryLike[]>();
+      for (const [ws, d] of Object.entries(b.weekDrafts ?? {})) weeks.set(ws, d.entries);
+      for (const p of b.published) if (!weeks.has(p.weekStart)) weeks.set(p.weekStart, p.entries);
+      weeks.set(b.roster.weekStart, b.roster.entries); // the live draft wins for its week
+      const ownerCoverDates = new Set(
+        b.roster.offDayRequests.filter((r) => r.status === "given" && /^owner$/i.test(r.cover ?? "")).map((r) => `${r.staffId}|${r.date}`),
+      );
+      const ownerCover = [...weeks.values()].flat()
+        .filter((e) => e.date >= today && (e.staffId === "unassigned"
+          || (e.leaveByStaffId !== undefined && ownerCoverDates.has(`${e.leaveByStaffId}|${e.date}`))))
+        .sort((a, x) => a.date.localeCompare(x.date) || a.start - x.start)
+        .map((e) => ({
+          entryId: e.id, date: e.date, start: e.start, end: e.end,
+          branchName: b.roster.shops.find((s) => s.id === e.shopId)?.name ?? e.shopId,
+          templateName: b.roster.shiftTemplates.find((t) => t.id === e.shiftTemplateId)?.name ?? e.shiftTemplateId,
+          reason: e.leaveByStaffId
+            ? `${b.roster.staff.find((s) => s.id === e.leaveByStaffId)?.name ?? e.leaveByStaffId} on leave`
+            : "No staff assigned",
+          ownerChosen: e.leaveByStaffId !== undefined && ownerCoverDates.has(`${e.leaveByStaffId}|${e.date}`),
+        }));
       return {
         business: { id: b.id, name: b.name, weekStart: b.roster.weekStart },
         totals: {
@@ -1958,6 +1981,7 @@ export const replacementRoutes: RouteDef[] = [
           branchName: b.roster.shops.find((s) => s.id === e.shopId)?.name ?? e.shopId,
           templateName: b.roster.shiftTemplates.find((t) => t.id === e.shiftTemplateId)?.name ?? e.shiftTemplateId,
         })),
+        ownerCover,
       };
     },
   },
