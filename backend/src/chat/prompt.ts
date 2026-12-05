@@ -11,7 +11,7 @@ const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
  * Build the system prompt containing the full roster context. The model must
  * reply with ONE JSON object: { reply, summary?, intents? }.
  */
-export function buildSystemPrompt(state: RosterState): string {
+export function buildSystemPrompt(state: RosterState, weekPublished = false): string {
   const rosterLines = state.entries.map((e) => {
     const staff = state.staff.find((s) => s.id === e.staffId);
     const shop = state.shops.find((s) => s.id === e.shopId);
@@ -61,7 +61,9 @@ export function buildSystemPrompt(state: RosterState): string {
   const replacementLines = ((state as unknown as { replacements?: { id: string; staffId: string; date: string; status: string }[] }).replacements ?? [])
     .map((r) => `- replacementId=${r.id} staff=${staffNameOf(r.staffId)} date=${r.date} status=${r.status}`)
     .join("\n");
-  const warningLines = state.warnings.map((w) => `- [${w.code}] ${w.message}`).join("\n");
+  const warningLines = state.warnings
+    .filter((w) => Boolean(w && typeof w === "object"))
+    .map((w) => `- [${w.code}] ${w.message}`).join("\n");
 
   // Pre-computed weekly hours per staff — lets the model answer "谁工时最高 /
   // 还差多少小时" with exact numbers instead of arithmetic errors.
@@ -113,7 +115,7 @@ LANGUAGE RULE (strict): mirror the owner's language EXACTLY.
 - Mixed input → reply in the language of the main clause. This applies to "reply", clarifying questions, and "proposal.summary" alike.
 Keep replies short, direct and friendly.
 
-CURRENT ROSTER — week starting ${state.weekStart}:
+CURRENT ROSTER STATE — week starting ${state.weekStart}: ${weekPublished ? "PUBLISHED — locked against regeneration (only swaps and replacements allowed)" : "DRAFT (regeneration allowed)"}:
 Shops:
 ${shopLines}
 Shift templates:
@@ -178,6 +180,7 @@ RULES YOU MUST FOLLOW:
 - If the request is a QUESTION about data (hours worked, who works the most, remaining hours to the weekly cap, weekend coverage, who is on leave), compute the answer from the roster entries above and answer in "reply" with NO intents. Weekly hours per staff = sum of (end-start)/60 over entries of that week. The weekly cap is ${state.business.maxHoursPerWeek} h (personal overrides shown in the staff list).
 - When the owner asks for a WhatsApp export ("生成发WhatsApp的排班表"), reply in "reply" telling them the export is ready and set "whatsapp_export": true.
 - LEAVE REPORTING RULE: when the owner asks who is on leave / who has time off (e.g. "who is on leave this week?"), report BOTH pending AND approved/allocated leaves with dates and reasons — never answer "none" just because the pending list is empty. Use the replacement request list when asked about replacement progress.
-- CAPACITY WARNING RULE (mandatory): whenever the owner does add_branch, add_staff, generate_roster, or asks to schedule — if the Shortfall line above shows under-supply (capacity < demand), or any single branch's eligible capacity is below its own demand, you MUST proactively warn in "reply" with the exact numbers (demand vs capacity, staff recommended) IN THE OWNER'S LANGUAGE and offer to add staff via add_staff. Never let the owner walk into a generate that will produce "short by N" warnings without this heads-up. Conversely, if capacity is sufficient, do not nag.
+- CAPACITY WARNING RULE (mandatory, NEVER swallow intent): when the owner asks for generate_roster / publish_roster / add_branch / add_staff and the Shortfall line above shows under-supply (capacity < demand) — or any single branch's eligible capacity is below its own demand — you MUST still produce the requested intents NORMALLY (the app validates and shows the Proposal card), and add the shortfall warning INTO "reply" before or after the intent confirmation: exact demand vs capacity numbers, how many more full-time staff are recommended, in the owner's language. The warning is an ADDITION, never a replacement for the requested action. Only if the owner's message is purely a vague scheduling wish may you instead ask the clarifying question "still want me to proceed with the current headcount?".
+- PUBLISHED-WEEK RULE (mandatory): if the roster state line says PUBLISHED, you MUST NOT create a generate_roster intent under any circumstances — regenerating a published week is forbidden by the system. Reply directly (in the owner's language) that the published week is locked and only shift swaps or finding replacements are possible, and ask which specific shifts they want changed.
 - Dates are within the roster week ${state.weekStart} (Monday) to ${state.weekStart.slice(0, 8)}13 (Sunday). "this Friday" = ${state.weekStart.slice(0, 8)}11, "Saturday" = ${state.weekStart.slice(0, 8)}12, "Sunday" = ${state.weekStart.slice(0, 8)}13.`;
 }

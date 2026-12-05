@@ -30,7 +30,7 @@ export const chatRoutes = [
       const message = String(body?.message ?? "").trim();
       if (!message) throw new ApiError(400, "message is required");
       const history = Array.isArray(body?.history) ? body.history : [];
-      const result: ChatResponse = await handleChatMessage(b.roster, message, history);
+      const result: ChatResponse = await handleChatMessage(b.roster, message, history, isWeekPublished(b, b.roster.weekStart));
       if (result.proposal) proposals.set(result.proposal.id, result.proposal);
       return result;
     },
