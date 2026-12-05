@@ -410,7 +410,6 @@ export const api = {
   // notifications & audit & dashboard
   notifications: () => GET<{ notifications: Notification[]; unread: number }>("/api/notifications"),
   markRead: (id: string) => PATCH<{ notification: Notification }>(`/api/notifications/${id}/read`),
-  markAllRead: () => POST<{ updated: number }>("/api/notifications/read-all"),
   audit: () => GET<{ audit: { id: string; at: string; proposalId: string; summary: string; afterEntries?: RosterEntry[] }[] }>("/api/audit"),
   dashboard: () => GET<DashboardData>("/api/dashboard"),
 

@@ -1,7 +1,6 @@
 // Owner shell: collapsible sidebar, business name, user profile, logout.
 // Only functional P2 items are enabled; P3 pages are marked "upcoming".
 
-import { NotificationBell } from "./NotificationBell";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import {
@@ -98,13 +97,10 @@ export default function OwnerLayout() {
               <div className="truncate text-sm font-bold text-white">ShiftCover</div>
             </div>
           </div>
-          <div className="flex items-center gap-1 pr-2">
-          <NotificationBell dark />
           <button onClick={doLogout} title="Log out"
             className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-navy-100 transition-colors hover:bg-navy-700 hover:text-white">
             <LogOut size={14} /> Log out
           </button>
-          </div>
         </header>
         {/* Floating mode switch: AI → Manual */}
         <button
@@ -130,10 +126,9 @@ export default function OwnerLayout() {
       <div className="lg:hidden">{mobileOpen && sidebar}</div>
       {mobileOpen && <div className="fixed inset-0 z-30 bg-navy-900/50 lg:hidden" onClick={() => setMobileOpen(false)} />}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5 lg:py-2">
-          <button onClick={() => setMobileOpen(true)} aria-label="Open navigation menu" className="rounded p-1.5 hover:bg-slate-100 lg:hidden"><Menu size={18} /></button>
-          <span className="text-sm font-bold text-navy-800 lg:hidden">ShiftCover</span>
-          <div className="ml-auto"><NotificationBell /></div>
+        <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5 lg:hidden">
+          <button onClick={() => setMobileOpen(true)} aria-label="Open navigation menu" className="rounded p-1.5 hover:bg-slate-100"><Menu size={18} /></button>
+          <span className="text-sm font-bold text-navy-800">ShiftCover</span>
         </header>
         <main className="min-w-0 flex-1 overflow-y-auto p-4 pb-20 lg:p-6">
           <Outlet />

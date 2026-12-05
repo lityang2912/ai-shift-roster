@@ -3,7 +3,6 @@
 // ahead) — both owner-approved — request history, replacement requests.
 // Drafts and other staff's private records are never visible (server-enforced).
 
-import { NotificationBell } from "../NotificationBell";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -81,10 +80,7 @@ export function PortalPage() {
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" onClick={() => { void load(); }}><RefreshCw size={14} /></Button>
-          <div className="flex items-center gap-1">
-            <NotificationBell />
-            <Button variant="ghost" onClick={() => { logout(); navigate("/staff-login"); }}><LogOut size={14} /> Log out</Button>
-          </div>
+          <Button variant="ghost" onClick={() => { logout(); navigate("/staff-login"); }}><LogOut size={14} /> Log out</Button>
         </div>
       </header>
 
