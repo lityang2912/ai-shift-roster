@@ -71,10 +71,26 @@ export function parseJsonReply<T>(content: string): T {
   const trimmed = content.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
   const candidate = fenced ? fenced[1]!.trim() : trimmed;
+  // A reply that is (or starts with) a top-level JSON array violates the chat
+  // contract — reject before the brace-slicing below would silently extract
+  // the first array element.
+  if (candidate.startsWith("[")) {
+    throw new Error("ILMU reply was a JSON array, not an object");
+  }
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) {
     throw new Error("ILMU reply did not contain a JSON object");
   }
-  return JSON.parse(candidate.slice(start, end + 1)) as T;
+  const parsed = JSON.parse(candidate.slice(start, end + 1)) as unknown;
+  // The chat contract requires a single object with a string "reply". Reject
+  // arrays / non-objects: slicing "{…}" out of '[{…}]' would otherwise take
+  // the first array element and silently drop the model's real output.
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("ILMU reply was not a JSON object");
+  }
+  if (typeof (parsed as { reply?: unknown }).reply !== "string") {
+    throw new Error("ILMU reply object has no string \"reply\" field");
+  }
+  return parsed as T;
 }

@@ -158,3 +158,26 @@ function nextMonday(): string {
 }
 
 
+
+// ── parseJsonReply hardening (P1-1): non-object model output must be rejected ──
+import { parseJsonReply } from "../src/chat/ilmu";
+describe("parseJsonReply rejects non-object model output", () => {
+  it("rejects a top-level JSON array (must not take the first element as the reply)", () => {
+    expect(() => parseJsonReply('[{"reply":"ok"}]')).toThrow();
+    expect(() => parseJsonReply('[{"foo":1}]')).toThrow();
+  });
+  it("rejects non-object JSON values", () => {
+    expect(() => parseJsonReply("null")).toThrow();
+    expect(() => parseJsonReply('"just a string"')).toThrow();
+    expect(() => parseJsonReply("42")).toThrow();
+  });
+  it("rejects an object without a string reply field", () => {
+    expect(() => parseJsonReply('{"foo":1}')).toThrow();
+    expect(() => parseJsonReply('{"reply":123}')).toThrow();
+  });
+  it("still accepts a valid object with a string reply", () => {
+    expect(parseJsonReply<{ reply: string }>('{"reply":"ok"}').reply).toBe("ok");
+    expect(parseJsonReply<{ reply: string }>('```json\n{"reply":"ok"}\n```').reply).toBe("ok");
+    expect(parseJsonReply<{ reply: string }>('Sure!\n{"reply":"ok"} (end)').reply).toBe("ok");
+  });
+});

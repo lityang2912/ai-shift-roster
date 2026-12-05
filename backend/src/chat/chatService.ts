@@ -24,13 +24,14 @@ export async function handleChatMessage(
   state: RosterState,
   message: string,
   history: ChatHistoryTurn[] = [],
+  weekPublished = false,
 ): Promise<ChatResponse> {
   // Keep the last 10 turns (user + assistant) so pronouns and follow-ups like
   // "他临时不能上班" resolve against the previous exchange.
   const recent = history.slice(-10);
   const ilmu = await ilmuChat(
     [
-      { role: "system", content: buildSystemPrompt(state) },
+      { role: "system", content: buildSystemPrompt(state, weekPublished) },
       ...recent.map((turn) => ({ role: turn.role, content: turn.content })),
       { role: "user", content: message },
     ],

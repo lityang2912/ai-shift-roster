@@ -87,6 +87,7 @@ export function AiAssistantPage() {
         const lines = created.map((a) => `👤 ${a.name} — username: ${a.username} · password: ${a.tempPassword}`).join("\n");
         setTurns((prev) => [...prev, { role: "assistant", content: `🔑 Staff portal logins created (password is ${created[0].tempPassword} — share these with the staff):\n${lines}` }]);
       }
+      scrollDown();
     }
   };
 
@@ -96,11 +97,18 @@ export function AiAssistantPage() {
     if (ok) setTurns((prev) => prev.map((t) => (t.proposal?.id === p.id ? { ...t, proposal: { ...t.proposal!, status: "rejected" } } : t)));
   });
 
+  const [undoing, setUndoing] = useState(false);
   const undo = async () => {
+    if (undoing) return;
+    setUndoing(true);
     const ok = await run(async () => {
       await api.undoLastProposal();
     }, "Last AI change undone");
-    if (ok) setTurns((prev) => [...prev, { role: "assistant", content: "↩️ Last AI-applied proposal was undone. The draft roster has been restored." }]);
+    setUndoing(false);
+    if (ok) {
+      setTurns((prev) => [...prev, { role: "assistant", content: "↩️ Last AI-applied proposal was undone. The draft roster has been restored." }]);
+      scrollDown();
+    }
   };
 
   if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
@@ -119,7 +127,7 @@ export function AiAssistantPage() {
           </span>
           <button
             onClick={() => void undo()}
-            disabled={sending}
+            disabled={sending || undoing}
             className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40">
             <RotateCcw size={12} /> Undo
           </button>
