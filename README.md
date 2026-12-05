@@ -5,8 +5,7 @@
 > Built with **ILMUcode** for the ILMUcode: Jom Bina hackathon (Build Week, 1–8 Dec 2026).
 > Real user: a sports shop owner with 2 branches who planned the weekly roster by hand and covered last-minute gaps himself.
 
-**Live app:** https://shiftcover-ysyh.onrender.com
-(Free hosting: if the app has been idle, the first visit can take up to a minute to wake up.)
+
 
 ## The problem
 
