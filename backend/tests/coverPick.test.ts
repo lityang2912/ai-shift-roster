@@ -148,7 +148,7 @@ describe("approve leave and pick the cover together", () => {
     for (const s of opts.slots) {
       const d = after.find((e) => e.id === s.entryId);
       expect(d.staffId).toBe("unassigned");
-      expect(d.changeNote).toContain("Owner covers");
+      expect(d.changeNote).toContain("Admin covers");
       const row = dash.ownerCover.find((r: any) => r.entryId === s.entryId);
       expect(row).toBeTruthy();
       expect(row.ownerChosen).toBe(true);

@@ -124,7 +124,7 @@ export function SettingsPage() {
             <Field label="Meal-break duration (minutes)" hint="Planned by the break scheduler"><Input type="number" min={0} max={120} value={numValue("mealBreakMinutes")} onChange={num("mealBreakMinutes")} /></Field>
           </div>
           <p className="mt-3 rounded-lg bg-navy-50 px-3 py-2 text-xs text-navy-700">
-            <strong>Note:</strong> break legality (inside the template's break window, no stretch beyond the limit above) is enforced by the engine — these values configure it, they are not owner-optional.
+            <strong>Note:</strong> break legality (inside the template's break window, no stretch beyond the limit above) is enforced by the engine — these values configure it, they are not admin-optional.
           </p>
         </Card>
 
@@ -190,7 +190,7 @@ function AccountCard() {
   };
 
   return (
-    <Card title={<span className="flex items-center gap-2"><KeyRound size={14} /> Owner login</span>}>
+    <Card title={<span className="flex items-center gap-2"><KeyRound size={14} /> Admin login</span>}>
       <form onSubmit={submit} className="space-y-3">
         <p className="text-xs text-slate-500">
           You can log in with your username{user?.email ? <> or <strong>{user.email}</strong></> : null}. Changing the password signs out every other device using this account.

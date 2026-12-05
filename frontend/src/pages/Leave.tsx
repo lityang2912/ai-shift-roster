@@ -234,7 +234,7 @@ export function LeavePage() {
                   {r.status === "cancelled" && <Badge tone="grey">cancelled</Badge>}
                   {r.status === "not_given" && (
                     <span className="text-xs text-slate-500">
-                      {r.notGivenReason ?? "Rejected by owner"}{r.alternativeDate ? <> · alternative: <strong>{r.alternativeDate}</strong></> : null}
+                      {r.notGivenReason ?? "Rejected by admin"}{r.alternativeDate ? <> · alternative: <strong>{r.alternativeDate}</strong></> : null}
                     </span>
                   )}
                   {r.status === "requested" && (
@@ -283,7 +283,7 @@ export function LeavePage() {
           </div>
         )}
         <p className="mt-2 text-[11px] text-slate-400">
-          Workflow: owner selects replacement → request sent → staff accepts/declines → constraints revalidated → assignment confirmed. No automatic timeouts.
+          Workflow: admin selects replacement → request sent → staff accepts/declines → constraints revalidated → assignment confirmed. No automatic timeouts.
         </p>
       </Card>
 
@@ -318,7 +318,7 @@ export function LeavePage() {
             {approveTarget.options.slots.map((slot) => {
               const choices = [
                 ...slot.candidates.map((c, i) => ({ id: c.staffId, label: c.name, hint: i === 0 ? "best fit" : "" })),
-                { id: "owner", label: "I'll cover it myself", hint: "owner" },
+                { id: "owner", label: "I'll cover it myself", hint: "admin" },
               ];
               return (
                 <div key={slot.entryId} className="rounded-lg border border-slate-200 p-2.5">

@@ -242,7 +242,7 @@ export function StaffPage() {
                 onClick={() => doApprove(replaceFor, "Owner (you)")}
                 disabled={replaceBusy}
                 className="flex w-full items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left hover:border-amber-400 disabled:opacity-50">
-                <span className="font-medium text-amber-900">👑 Owner covers (you)</span>
+                <span className="font-medium text-amber-900">👑 Admin covers (you)</span>
                 <span className="text-[11px] text-amber-700">personal</span>
               </button>
             </div>

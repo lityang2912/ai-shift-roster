@@ -50,9 +50,9 @@ export function OwnerLoginPage() {
   };
 
   return (
-    <AuthShell title="Owner login" subtitle="Workforce scheduling for multi-branch retail" footer={null}>
+    <AuthShell title="Admin login" subtitle="Workforce scheduling for multi-branch retail" footer={null}>
       <form onSubmit={submit} className="flex flex-col gap-3">
-        <Field label="Email or username"><Input type="text" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="owner@business.com" autoComplete="username" /></Field>
+        <Field label="Email or username"><Input type="text" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@business.com" autoComplete="username" /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="current-password" /></Field>
         {error && <p className="text-xs font-medium text-red-600">{error}</p>}
         <Button type="submit" loading={busy}>Log in</Button>
@@ -97,7 +97,7 @@ export function StaffLoginPage() {
   };
 
   return (
-    <AuthShell title="Staff login" subtitle="View your published shifts and requests" footer={<span>Not staff? <Link className="font-medium text-navy-600 hover:underline" to="/login">Owner login</Link></span>}>
+    <AuthShell title="Staff login" subtitle="View your published shifts and requests" footer={<span>Not staff? <Link className="font-medium text-navy-600 hover:underline" to="/login">Admin login</Link></span>}>
       <form onSubmit={submit} className="flex flex-col gap-3">
         <Field label="Username"><Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. ali" autoComplete="username" autoFocus /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></Field>

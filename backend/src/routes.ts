@@ -169,7 +169,7 @@ export const routes: RouteDef[] = [
     // created by owners via POST /api/staff (account.username). This endpoint
     // rejects all self-service account creation.
     method: "POST", pattern: /^\/api\/auth\/register$/, handler: () => {
-      throw new ApiError(403, "Registration is disabled. Owner accounts are provisioned by the administrator; staff accounts are created by owners in Staff Management.");
+      throw new ApiError(403, "Registration is disabled. Admin accounts are provisioned by the system administrator; staff accounts are created by admins in Staff Management.");
     },
   },
   {
@@ -270,7 +270,7 @@ export const routes: RouteDef[] = [
       }
       ctx.store.save();
       const b = findBusiness(ctx.store, ctx.businessId);
-      pushAudit(b, `Owner account updated (${[wantsName && "username", wantsPassword && "password"].filter(Boolean).join(" + ")})`, ctx, { signedOutSessions: signedOut });
+      pushAudit(b, `Admin account updated (${[wantsName && "username", wantsPassword && "password"].filter(Boolean).join(" + ")})`, ctx, { signedOutSessions: signedOut });
       return { user: publicUser(ctx.user), signedOutSessions: signedOut };
     },
   },
@@ -1014,7 +1014,7 @@ export const routes: RouteDef[] = [
       const entry = attachmentTokens.get(ids[0]!);
       if (!entry || entry.expiresAt < Date.now()) {
         attachmentTokens.delete(ids[0]!);
-        throw new ApiError(403, "Link expired — ask the owner to reopen the file");
+        throw new ApiError(403, "Link expired — ask the admin to reopen the file");
       }
       const abs = path.join(ATTACHMENT_DIR, entry.storagePath);
       if (!abs.startsWith(ATTACHMENT_DIR)) throw new ApiError(404, "File missing");
@@ -1152,7 +1152,7 @@ export const routes: RouteDef[] = [
             request_auto_logs.push({ date: slot.date, pick: cover.name });
             ctx.store.notify(b, {
               userId: null, staffId: pickId, type: "replacement_requested",
-              message: `Auto-assigned: you cover ${req.date} (${slot.shopId}) because ${leaverName} is on leave. Reply to the owner if you cannot make it.`,
+              message: `Auto-assigned: you cover ${req.date} (${slot.shopId}) because ${leaverName} is on leave. Reply to the admin if you cannot make it.`,
             });
           }
           if (request_auto_logs.length > 0) {
@@ -1409,7 +1409,7 @@ function applyChosenCovers(b: BusinessData, ctx: ApiContext, req: OffDayRequest,
     if (!pick) continue;
     if (pick === "owner") {
       req.cover = "Owner";
-      slot.changeNote = `${leaveLabel} → Owner covers`;
+      slot.changeNote = `${leaveLabel} → Admin covers`;
       out.push({ entryId: slot.id, cover: "Owner" });
       continue;
     }
@@ -1505,7 +1505,7 @@ function applyDaySwap(
       ctx.store.notify(b, { userId: u.id, type: "info", message: `Leave ${req.date}: day swap ${how === "auto" ? "arranged" : "applied"} — ${leaverName} ↔ ${partner.name}. No replacement needed.` });
     }
   }
-  pushAudit(b, `${how === "auto" ? "Advance-leave" : "Owner-chosen"} day swap on ${req.date}: ${leaverName} ↔ ${partner.name}`, ctx, { entries: b.roster.entries });
+  pushAudit(b, `${how === "auto" ? "Advance-leave" : "Admin-chosen"} day swap on ${req.date}: ${leaverName} ↔ ${partner.name}`, ctx, { entries: b.roster.entries });
   b.roster.warnings = rescanWarnings(b.roster);
   return partner;
 }
@@ -1651,7 +1651,7 @@ export const replacementRoutes: RouteDef[] = [
       if (request.status !== "pending") throw new ApiError(409, `Request already ${request.status}`);
       request.status = "cancelled";
       request.respondedAt = new Date().toISOString();
-      ctx.store.notify(b, { userId: null, staffId: request.staffId, type: "info", message: `Replacement request for ${request.date} was cancelled by the owner.` });
+      ctx.store.notify(b, { userId: null, staffId: request.staffId, type: "info", message: `Replacement request for ${request.date} was cancelled by the admin.` });
       for (const u of ctx.store.users.values()) {
         if (u.businessId === b.id && u.role === "staff" && u.staffId === request.staffId) {
           ctx.store.notify(b, { userId: u.id, type: "info", message: `The replacement request for ${request.date} was cancelled.` });
@@ -1728,7 +1728,7 @@ export const replacementRoutes: RouteDef[] = [
       // Notify the covering staff they are released.
       for (const u of ctx.store.users.values()) {
         if (u.businessId === b.id && u.role === "staff" && u.staffId === request.staffId) {
-          ctx.store.notify(b, { userId: u.id, type: "info", message: `Your accepted replacement for ${request.date} was undone by the owner — you are no longer covering.` });
+          ctx.store.notify(b, { userId: u.id, type: "info", message: `Your accepted replacement for ${request.date} was undone by the admin — you are no longer covering.` });
         }
       }
       // Mirror into the latest published roster for the same week so staff view stays in sync.
@@ -2213,7 +2213,7 @@ export const swapRoutes: RouteDef[] = [
       if (theirs.staffId === staffId || theirs.staffId === "unassigned") throw new ApiError(422, "Pick a colleague's shift to swap with");
       const today = isoDate(new Date());
       if (mine.date <= today || theirs.date <= today) throw new ApiError(422, "Only upcoming shifts (from tomorrow) can be swapped");
-      if (mine.pinned || theirs.pinned) throw new ApiError(409, "That shift is locked by the owner and can't be swapped");
+      if (mine.pinned || theirs.pinned) throw new ApiError(409, "That shift is locked by the admin and can't be swapped");
       if (swapList(b).some((r) => isPendingSwap(r) && [r.fromEntryId, r.toEntryId].some((id) => id === mine.id || id === theirs.id))) {
         throw new ApiError(409, "One of these shifts already has a pending swap request");
       }
@@ -2260,7 +2260,7 @@ export const swapRoutes: RouteDef[] = [
           notifyStaff(ctx, b, r.fromStaffId, "swap_update", `${to} declined your swap request (${r.fromDate} ⇄ ${r.toDate}).`);
         } else {
           r.status = "pending_owner";
-          notifyStaff(ctx, b, r.fromStaffId, "swap_update", `${to} accepted your swap (${r.fromDate} ⇄ ${r.toDate}) — waiting for the owner's approval.`);
+          notifyStaff(ctx, b, r.fromStaffId, "swap_update", `${to} accepted your swap (${r.fromDate} ⇄ ${r.toDate}) — waiting for the admin's approval.`);
           notifyOwners(ctx, b, `Shift swap to approve: ${from} (${r.fromDate}) ⇄ ${to} (${r.toDate}) — both agreed.`);
         }
       } else {
@@ -2289,7 +2289,7 @@ export const swapRoutes: RouteDef[] = [
       if (action === "reject") {
         r.status = "rejected"; r.decidedAt = new Date().toISOString();
         if (decisionNote) r.decisionNote = decisionNote;
-        const msg = `The owner rejected the swap ${r.fromDate} ⇄ ${r.toDate}${decisionNote ? `: ${decisionNote}` : ""}.`;
+        const msg = `The admin rejected the swap ${r.fromDate} ⇄ ${r.toDate}${decisionNote ? `: ${decisionNote}` : ""}.`;
         notifyStaff(ctx, b, r.fromStaffId, "swap_update", msg);
         notifyStaff(ctx, b, r.toStaffId, "swap_update", msg);
         pushAudit(b, `Swap rejected: ${from} ⇄ ${to}`, ctx, { swap: r });

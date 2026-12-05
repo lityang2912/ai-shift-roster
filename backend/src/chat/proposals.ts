@@ -969,7 +969,7 @@ export function applyProposal(state: RosterState, proposal: ChatProposal): void 
         const req = draftOffDayRequests.find((r) => r.id === action.requestId);
         if (req) {
           req.status = "not_given";
-          req.notGivenReason = "Rejected by owner via AI chat";
+          req.notGivenReason = "Rejected by admin via AI chat";
         }
         break;
       }
