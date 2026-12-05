@@ -220,7 +220,7 @@ export function generateRoster(input: GenerateInput): GenerateResult {
         if (assigned.length < open) {
           warnings.push({
             code: "SHORT_STAFFED",
-            message: `${shop.name} ${date} ${template.name}: short by ${open - assigned.length} — staff rest is protected; owner to cover.`,
+            message: `${shop.name} ${date} ${template.name}: short by ${open - assigned.length} — staff rest is protected; admin to cover.`,
             shopId: shop.id,
             date,
           });

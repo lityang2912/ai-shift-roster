@@ -22,7 +22,7 @@ interface PortalData {
 }
 
 export function PortalPage() {
-  const { user, business, logout } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState<PortalData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -74,7 +74,7 @@ export function PortalPage() {
         <div className="flex items-center gap-2">
           <CalendarDays size={20} className="text-navy-600" />
           <div>
-            <h1 className="text-base font-bold text-navy-800">{business?.name ?? "ShiftCover"}</h1>
+            <h1 className="text-base font-bold text-navy-800">ShiftCover</h1>
             <p className="text-xs text-slate-500">Hi {user?.name} — week {data.roster?.weekStart ?? "—"}</p>
           </div>
         </div>
@@ -211,7 +211,7 @@ export function PortalPage() {
                   )}
                 </div>
                 <div className="text-xs">
-                  {r.status === "requested" && <Badge tone="amber">waiting for owner approval</Badge>}
+                  {r.status === "requested" && <Badge tone="amber">waiting for admin approval</Badge>}
                   {r.status === "given" && <Badge tone="green">approved ✓</Badge>}
                   {r.status === "not_given" && (
                     <span className="text-slate-600">
@@ -263,7 +263,7 @@ function OffDayForm({ onDone }: { onDone: () => Promise<void> | void }) {
     setSubmitting(true);
     try {
       await api.requestOffday(date, { kind: "offday", note: note || undefined });
-      toast("success", `Off-day request for ${date} sent — waiting for owner approval`);
+      toast("success", `Off-day request for ${date} sent — waiting for admin approval`);
       setDate(""); setNote("");
       await onDone();
     } catch (err) {
@@ -318,7 +318,7 @@ function LeaveForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; m
     try {
       const res = await api.requestOffday(date, { kind: "leave", reason: reason as LeaveReason, note: note || undefined });
       if (file) await api.uploadLeaveProof(res.request.id, file);
-      toast("success", `Leave for ${date} sent${file ? " with proof attached" : ""} — waiting for owner approval`);
+      toast("success", `Leave for ${date} sent${file ? " with proof attached" : ""} — waiting for admin approval`);
       setDate(""); setNote(""); setFile(null);
       await onDone();
     } catch (err) {
@@ -353,7 +353,7 @@ function LeaveForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; m
         </div>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-600">Note (optional)</span>
-          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="Anything the owner should know" className={inputCls} />
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="Anything the admin should know" className={inputCls} />
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-600">Attach MC / Proof (JPG, PNG, PDF · max 5 MB · optional)</span>
@@ -379,10 +379,10 @@ function LeaveForm({ onDone, myShifts }: { onDone: () => Promise<void> | void; m
   );
 }
 
-// ── Swap a shift with a colleague: they accept, then the owner approves ─────
+// ── Swap a shift with a colleague: they accept, then the admin approves ─────
 const SWAP_STATUS: Record<SwapRequest["status"], { label: string; tone: "amber" | "green" | "red" | "grey" }> = {
   pending_peer: { label: "waiting for colleague", tone: "amber" },
-  pending_owner: { label: "waiting for owner approval", tone: "amber" },
+  pending_owner: { label: "waiting for admin approval", tone: "amber" },
   approved: { label: "approved ✓", tone: "green" },
   declined: { label: "declined by colleague", tone: "red" },
   rejected: { label: "not approved", tone: "red" },
@@ -420,7 +420,7 @@ function SwapCard({ myShifts, myStaffId, onDone }: { myShifts: RosterEntry[]; my
     setSubmitting(true);
     try {
       const res = await api.requestSwap(mine, theirs, note || undefined);
-      toast("success", `Swap request sent to ${res.swap.toName} — they accept, then the owner approves`);
+      toast("success", `Swap request sent to ${res.swap.toName} — they accept, then the admin approves`);
       setMine(""); setTheirs(""); setNote("");
       await load(); await onDone();
     } catch (err) {
@@ -431,7 +431,7 @@ function SwapCard({ myShifts, myStaffId, onDone }: { myShifts: RosterEntry[]; my
   const respond = async (r: SwapRequest, action: "accept" | "decline" | "cancel") => {
     try {
       await api.respondSwap(r.id, action);
-      toast("success", action === "accept" ? "Swap accepted — waiting for owner approval" : action === "decline" ? "Swap declined" : "Swap request cancelled");
+      toast("success", action === "accept" ? "Swap accepted — waiting for admin approval" : action === "decline" ? "Swap declined" : "Swap request cancelled");
       await load(); await onDone();
     } catch (err) { toast("error", err instanceof Error ? err.message : "Failed"); }
   };
@@ -468,7 +468,7 @@ function SwapCard({ myShifts, myStaffId, onDone }: { myShifts: RosterEntry[]; my
         <Button type="submit" loading={submitting} disabled={!mine || !theirs || submitting}>
           <Send size={12} /> Ask to swap
         </Button>
-        <p className="text-[11px] text-slate-400">Your colleague accepts first, then the owner approves. Rules (hours, rest, allowed shops) are checked.</p>
+        <p className="text-[11px] text-slate-400">Your colleague accepts first, then the admin approves. Rules (hours, rest, allowed shops) are checked.</p>
       </form>
 
       {swaps.length > 0 && (

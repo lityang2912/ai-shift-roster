@@ -40,6 +40,31 @@ beforeAll(async () => {
 
 afterAll(() => { stopServer(server); rmSync(dbPath, { force: true }); });
 
+describe("dashboard: shifts the owner needs to cover", () => {
+  it("lists an upcoming open slot and drops it once staff is assigned", async () => {
+    const tok = (await login("admin", "admin123")).body.token;
+    const d = new Date(); d.setDate(d.getDate() + 14 - ((d.getDay() + 6) % 7));
+    const week = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    expect((await api("POST", "/api/roster/generate", { token: tok, body: { weekStart: week, seed: 3 } })).status).toBe(200);
+    const entry = (await api("GET", "/api/roster/draft", { token: tok })).body.entries.find((e: any) => e.staffId !== "unassigned");
+    const who = entry.staffId;
+
+    let dash = (await api("GET", "/api/dashboard", { token: tok })).body;
+    expect(dash.ownerCover.some((s: any) => s.entryId === entry.id)).toBe(false);
+
+    expect((await api("PATCH", `/api/roster/draft/entries/${entry.id}`, { token: tok, body: { staffId: "unassigned" } })).status).toBe(200);
+    dash = (await api("GET", "/api/dashboard", { token: tok })).body;
+    const row = dash.ownerCover.find((s: any) => s.entryId === entry.id);
+    expect(row).toBeTruthy();
+    expect(row.date).toBe(entry.date);
+    expect(row.reason).toBe("No staff assigned");
+
+    expect((await api("PATCH", `/api/roster/draft/entries/${entry.id}`, { token: tok, body: { staffId: who } })).status).toBe(200);
+    dash = (await api("GET", "/api/dashboard", { token: tok })).body;
+    expect(dash.ownerCover.some((s: any) => s.entryId === entry.id)).toBe(false);
+  });
+});
+
 describe("owner changes login username and password", () => {
   it("validates, updates, signs out other sessions, and old credentials stop working", async () => {
     const a = await login("admin", "admin123");

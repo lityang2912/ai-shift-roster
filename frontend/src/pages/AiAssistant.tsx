@@ -111,7 +111,7 @@ export function AiAssistantPage() {
     }
   };
 
-  if (user?.role !== "owner") return <ErrorState message="AI Assistant is owner-only." />;
+  if (user?.role !== "owner") return <ErrorState message="AI Assistant is admin-only." />;
 
   return (
     <div className="page-fade mx-auto flex h-full w-full max-w-4xl min-h-0 flex-col overflow-hidden px-4 sm:px-6">
