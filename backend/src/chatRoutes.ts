@@ -6,6 +6,7 @@
 // Owner confirmation is inherently required — apply happens only on an
 // explicit POST /api/chat/apply with the proposalId. Undo is not exposed.
 
+import { publishedMessage } from "./messages";
 import { handleChatMessage } from "./chat/chatService";
 import { applyProposal, assignStaffToProposal, undoLastProposal, auditLog } from "./chat/proposals";
 import { createRosterState, rescanWarnings } from "./chat/rosterStore";
@@ -80,6 +81,7 @@ export const chatRoutes = [
       if (proposal.actions.some((a) => a.type === "publish_roster")) {
         if (b.roster.entries.length === 0) throw new ApiError(409, "Draft roster is empty — cannot publish");
         const publishedBy = ctx.user.name;
+        const republished = b.published.some((p) => p.weekStart === b.roster.weekStart);
         b.published.push({
           weekStart: b.roster.weekStart,
           entries: structuredClone(b.roster.entries),
@@ -87,10 +89,10 @@ export const chatRoutes = [
           publishedAt: new Date().toISOString(),
           publishedBy,
         });
-        ctx.store.notify(b, { userId: null, type: "roster_published", message: `Roster for week ${b.roster.weekStart} published via AI chat.` });
+        ctx.store.notify(b, { userId: null, type: "roster_published", message: `Roster for week ${b.roster.weekStart} ${republished ? "republished" : "published"} via AI chat.` });
         for (const u of ctx.store.users.values()) {
           if (u.businessId === b.id && u.role === "staff") {
-            ctx.store.notify(b, { userId: u.id, type: "roster_published", message: `New roster published for week ${b.roster.weekStart}.` });
+            ctx.store.notify(b, { userId: u.id, type: "roster_published", message: publishedMessage(b.roster.weekStart, republished) });
           }
         }
       }

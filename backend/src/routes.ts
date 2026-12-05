@@ -13,11 +13,13 @@ import { generateRoster } from "./index";
 import { rankReplacements } from "./chat/proposals";
 import { buildContext, checkAssignment } from "./rules";
 import { scoreCandidate } from "./fairness";
+import { publishedMessage } from "./messages";
 import { whatsappRoster } from "./chat/whatsapp";
 import { addDays, datesOfWeek, isoDate, minutesToHHMM, mondayOf, weekdayOf } from "./time";
 import type { OffDayRequest, OffDayRequestKind, Shop, ShiftTemplate, Staff } from "./types";
 import { LEAVE_REASONS, type LeaveReason } from "./types";
 import fs from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import {
   cloneRosterState,
@@ -839,16 +841,17 @@ export const routes: RouteDef[] = [
         publishedAt: new Date().toISOString(),
         publishedBy: ctx.user.name,
       };
+      const republished = b.published.some((p) => p.weekStart === record.weekStart);
       b.published.push(record);
       ctx.store.notify(b, {
         userId: null, // staff-targeted notifications are fanned out below
         type: "roster_published",
-        message: `Roster for week ${b.roster.weekStart} published.`,
+        message: `Roster for week ${b.roster.weekStart} ${republished ? "republished" : "published"}.`,
       });
       // One notification per staff user so the portal can list them.
       for (const u of ctx.store.users.values()) {
         if (u.businessId === b.id && u.role === "staff") {
-          ctx.store.notify(b, { userId: u.id, type: "roster_published", message: `New roster published for week ${b.roster.weekStart}.` });
+          ctx.store.notify(b, { userId: u.id, type: "roster_published", message: publishedMessage(b.roster.weekStart, republished) });
         }
       }
       return { published: record };
@@ -863,7 +866,7 @@ export const routes: RouteDef[] = [
   {
     method: "GET", pattern: /^\/api\/roster\/published\/([^/]+)$/, roles: "owner", handler: (ctx, _body, _p, ids) => {
       const b = findBusiness(ctx.store, ctx.businessId);
-      const record = b.published.find((p) => p.weekStart === ids[0]);
+      const record = [...b.published].reverse().find((p) => p.weekStart === ids[0]);
       if (!record) throw new ApiError(404, "No published roster for that week");
       return { published: record };
     },
@@ -1086,7 +1089,7 @@ export const routes: RouteDef[] = [
             req.alternativeDate = dates.find(
               (d) => d !== req.date && !busy.has(d) && d !== req.date && weekdayOf(d) !== fixedOff,
             ) ?? null;
-            ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_denied", message: `Off-day ${req.date} could not be allocated. Alternative: ${req.alternativeDate ?? "none"}.` });
+            ctx.store.notify(b, { userId: staffUserId(ctx, b, req.staffId), staffId: req.staffId, type: "leave_denied", message: `Your request for ${req.date} could not be approved. Alternative: ${req.alternativeDate ?? "none"}.` });
             return { allocated: false, request: req, warnings: b.roster.warnings };
           }
         }
@@ -1151,14 +1154,14 @@ export const routes: RouteDef[] = [
             slot.changeNote = `${leaveLabel} → ${cover.name} covers (auto-assigned)`;
             request_auto_logs.push({ date: slot.date, pick: cover.name });
             ctx.store.notify(b, {
-              userId: null, staffId: pickId, type: "replacement_requested",
+              userId: staffUserId(ctx, b, pickId), staffId: pickId, type: "replacement_requested",
               message: `Auto-assigned: you cover ${req.date} (${slot.shopId}) because ${leaverName} is on leave. Reply to the admin if you cannot make it.`,
             });
           }
           if (request_auto_logs.length > 0) {
             const coverName = request_auto_logs.map((l) => l.pick).join(", ");
             ctx.store.notify(b, {
-              userId: null, staffId: req.staffId, type: "replacement_accepted",
+              userId: staffUserId(ctx, b, req.staffId), staffId: req.staffId, type: "leave_approved",
               message: `Your leave on ${req.date} is approved — ${coverName} will cover your shift automatically.`,
             });
             for (const u of ctx.store.users.values()) {
@@ -1183,7 +1186,7 @@ export const routes: RouteDef[] = [
           : stillOpenCount > 0
             ? `${what} ${req.date} approved — your manager is arranging cover.`
             : `${what} ${req.date} approved.`;
-        if (!swappedWith) ctx.store.notify(b, { userId: null, staffId: req.staffId, type: "leave_approved", message: coverNote });
+        if (!swappedWith && autoAssigned === null) ctx.store.notify(b, { userId: staffUserId(ctx, b, req.staffId), staffId: req.staffId, type: "leave_approved", message: coverNote });
         return { allocated: true, request: req, warnings: b.roster.warnings, autoAssigned, swappedWith };
       });
     },
@@ -1493,11 +1496,11 @@ function applyDaySwap(
   cand.status = "normal";
   cand.changeNote = `🔄 Day swap: ${leaverName} works ${theirDate} instead of ${req.date}`;
   ctx.store.notify(b, {
-    userId: null, staffId: partner.id, type: "info",
+    userId: staffUserId(ctx, b, partner.id), staffId: partner.id, type: "info",
     message: `Day swap: you now work ${req.date} (shop ${slot.shopId}) instead of ${theirDate} — ${leaverName} is on leave that day and swapped with you.`,
   });
   ctx.store.notify(b, {
-    userId: null, staffId: req.staffId, type: "leave_approved",
+    userId: staffUserId(ctx, b, req.staffId), staffId: req.staffId, type: "leave_approved",
     message: `Your leave on ${req.date} is approved — you now work ${theirDate} instead, and ${partner.name} covers your leave day.`,
   });
   for (const u of ctx.store.users.values()) {
@@ -1995,6 +1998,45 @@ export const replacementRoutes: RouteDef[] = [
     },
   },
 
+  // ══ developer tool: reset data for testing ═════════════════════════
+  {
+    // For the dev team only, not the app UI. Off unless the server has a
+    // DEV_RESET_KEY env var (16+ chars); the caller must send that key.
+    // Clears schedule data for EVERY business: rosters (drafts + published),
+    // leave/off-day requests, replacements, swaps, attendance, notifications
+    // and the activity log. Keeps business settings, branches, shift
+    // templates, staff and logins.
+    method: "POST", pattern: /^\/api\/dev\/reset$/, handler: (ctx, body) => {
+      const expected = process.env.DEV_RESET_KEY ?? "";
+      if (expected.length < 16) throw new ApiError(404, "Not found");
+      const given = typeof body?.key === "string" ? body.key : "";
+      const a = Buffer.from(given), e = Buffer.from(expected);
+      if (a.length !== e.length || !timingSafeEqual(a, e)) throw new ApiError(403, "Wrong developer key");
+      const cleared: { business: string; shifts: number; publishedWeeks: number; requests: number }[] = [];
+      for (const b of ctx.store.businesses.values()) {
+        cleared.push({
+          business: b.name,
+          shifts: b.roster.entries.length + Object.values(b.weekDrafts).reduce((n, w) => n + w.entries.length, 0),
+          publishedWeeks: b.published.length,
+          requests: b.roster.offDayRequests.length,
+        });
+        b.roster.entries = [];
+        b.roster.warnings = [];
+        b.roster.offDayRequests = [];
+        b.weekDrafts = {};
+        b.published = [];
+        b.replacements = [];
+        b.swapRequests = [];
+        b.attendance = [];
+        b.notifications = [];
+        b.audit = [];
+      }
+      ctx.store.save();
+      console.log(`[dev] schedule data reset for ${cleared.length} business(es)`);
+      return { reset: true, cleared };
+    },
+  },
+
   // ══ notifications ═════════════════════════════════════════════════════════
   {
     method: "GET", pattern: /^\/api\/notifications$/, roles: ["owner", "staff"], handler: (ctx) => {
@@ -2003,6 +2045,16 @@ export const replacementRoutes: RouteDef[] = [
         (n) => n.userId === ctx.user.id || (ctx.role === "owner" && n.userId === null),
       );
       return { notifications: mine, unread: mine.filter((n) => !n.read).length };
+    },
+  },
+  {
+    method: "POST", pattern: /^\/api\/notifications\/read-all$/, roles: ["owner", "staff"], handler: (ctx) => {
+      const b = findBusiness(ctx.store, ctx.businessId);
+      let updated = 0;
+      for (const n of b.notifications) {
+        if (!n.read && (n.userId === ctx.user.id || (ctx.role === "owner" && n.userId === null))) { n.read = true; updated++; }
+      }
+      return { updated };
     },
   },
   {
