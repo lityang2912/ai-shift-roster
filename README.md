@@ -3,7 +3,7 @@
 **Shift roster and leave cover for small multi-branch shops**: generate a fair weekly roster, handle staff leave and off days, and pick who covers a shift, with an AI chat assistant for the admin.
 
 > Built with **ILMUcode** for the ILMUcode: Jom Bina hackathon (Build Week, 1–8 Dec 2026).
-> Real user: a sports shop owner with 2 branches who planned the weekly roster by hand and covered last-minute gaps himself.
+> Real user: a sports shop owner with branches who planned the weekly roster by hand and covered last-minute gaps himself.
 
 
 
@@ -45,24 +45,8 @@ When staff can't come in at the last minute, the owner has to cover the shift pe
 - **Hosting:** Render (one web service serves the API and the built frontend)
 - **Tests:** Vitest (unit and API tests; PostgreSQL tests use PGlite)
 
-## Run it locally
-
-Needs Node.js 22 or newer.
-
-```bash
-# backend (API on http://localhost:4000)
-cd backend
-npm install
-cp .env.example .env      # optional: add ILMU_API_KEY for the AI chat
-SEED_DEMO_BUSINESS=1 npx tsx server.ts
-
-# frontend (in a second terminal, http://localhost:5173)
-cd frontend
-npm install
-npm run dev
-```
-
-Run the tests with `cd backend && npm test`.
+## Link
+https://shiftcover-ysyh.onrender.com
 
 ## Credits
 
