@@ -56,7 +56,7 @@ Third-party software and services used (all under their own licences):
 * [Lucide](https://lucide.dev/) icons (the app logo and tab icon use Lucide's calendar icon)
 * html2canvas-pro for roster picture export
 * [node-postgres (`pg`)](https://node-postgres.com/), [tsx](https://tsx.is/), [Vitest](https://vitest.dev/), [PGlite](https://pglite.dev/)
-* [Neon](https://neon.tech/) (PostgreSQL hosting), [Render](https://render.com/) (app hosting)
+* [Neon](https://neon.tech/) (PostgreSQL hosting), [Render](https://render.com/) (app hosting), [UptimeRobot](https://uptimerobot.com/) (pings the live site so it stays awake)
 * [ILMU](https://ilmu.ai/) API and ILMUcode, used to build this project
 * [Claude](https://claude.ai/) (Anthropic), used as an AI assistant on deployment, bug fixes, and the README. These commits are marked "Co-Authored-By: Claude".
 
