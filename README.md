@@ -52,12 +52,13 @@ https://shiftcover-ysyh.onrender.com
 
 Third-party software and services used (all under their own licences):
 
-- [React](https://react.dev), [React Router](https://reactrouter.com), [Vite](https://vite.dev), [Tailwind CSS](https://tailwindcss.com), [TypeScript](https://www.typescriptlang.org)
-- [Lucide](https://lucide.dev) icons (the app logo and tab icon use Lucide's calendar icon)
-- html2canvas-pro for roster picture export
-- [node-postgres (`pg`)](https://node-postgres.com), [tsx](https://tsx.is), [Vitest](https://vitest.dev), [PGlite](https://pglite.dev)
-- [Neon](https://neon.tech) (PostgreSQL hosting), [Render](https://render.com) (app hosting)
-- [ILMU](https://ilmu.ai) API and **ILMUcode**, used to build this project
+* [React](https://react.dev/), [React Router](https://reactrouter.com/), [Vite](https://vite.dev/), [Tailwind CSS](https://tailwindcss.com/), [TypeScript](https://www.typescriptlang.org/)
+* [Lucide](https://lucide.dev/) icons (the app logo and tab icon use Lucide's calendar icon)
+* html2canvas-pro for roster picture export
+* [node-postgres (`pg`)](https://node-postgres.com/), [tsx](https://tsx.is/), [Vitest](https://vitest.dev/), [PGlite](https://pglite.dev/)
+* [Neon](https://neon.tech/) (PostgreSQL hosting), [Render](https://render.com/) (app hosting)
+* [ILMU](https://ilmu.ai/) API and ILMUcode, used to build this project
+* [Claude](https://claude.ai/) (Anthropic), used as an AI assistant on deployment, bug fixes, and the README. These commits are marked "Co-Authored-By: Claude".
 
 ## License
 
